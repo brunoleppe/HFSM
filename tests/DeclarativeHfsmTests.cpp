@@ -4,11 +4,6 @@
 #include <vector>
 #include "hfsm.h"
 
-// Same fixture as ControllerTests.cpp -- Root(0) -> A(1) [default child], Root(0) -> B(2) --
-// but authored declaratively and wired by M::Tcontroller instead of by hand. The point is
-// to diff the generated parentTable/initialStateTable/states[]/rows[] against the known-good
-// hand-authored baseline, end-to-end through controller::on_event.
-//
 // Composite / AutomaticTransition are at namespace scope; M::Transition and M::InternalTransition
 // are nested inside Machine so the EventType NTTP is strongly typed.
 
@@ -44,71 +39,69 @@ using Transitions =
                    M::Transition<AState, CState, Events::EVT_TO_C, T(ToC)>,
                    M::AutomaticTransition<CState, DState, T(ToD)>>;
 
-struct RootState : M::state
+struct RootState
 {
-    void on_enter(log_ctx& ctx) const override { ctx.events.push_back("enter:Root"); }
-    void on_exit(log_ctx& ctx) const override { ctx.events.push_back("exit:Root"); }
+    static void on_enter(log_ctx& ctx) { ctx.events.push_back("enter:Root"); }
+    static void on_exit(log_ctx& ctx) { ctx.events.push_back("exit:Root"); }
 };
 
-struct AState : M::state
+struct AState
 {
-    void on_enter(log_ctx& ctx) const override { ctx.events.push_back("enter:A"); }
-    void on_exit(log_ctx& ctx) const override { ctx.events.push_back("exit:A"); }
+    static void on_enter(log_ctx& ctx) { ctx.events.push_back("enter:A"); }
+    static void on_exit(log_ctx& ctx) { ctx.events.push_back("exit:A"); }
 };
 
-struct BState : M::state
+struct BState
 {
-    void on_enter(log_ctx& ctx) const override { ctx.events.push_back("enter:B"); }
-    void on_exit(log_ctx& ctx) const override { ctx.events.push_back("exit:B"); }
+    static void on_enter(log_ctx& ctx)  { ctx.events.push_back("enter:B"); }
+    static void on_exit(log_ctx& ctx)  { ctx.events.push_back("exit:B"); }
 };
 
-struct CState : M::state
+struct CState
 {
-    void on_enter(log_ctx& ctx) const override { ctx.events.push_back("enter:C"); }
-    void on_exit(log_ctx& ctx) const override { ctx.events.push_back("exit:C"); }
+    static void on_enter(log_ctx& ctx)  { ctx.events.push_back("enter:C"); }
+    static void on_exit(log_ctx& ctx)  { ctx.events.push_back("exit:C"); }
 };
 
-struct DState : M::state
+struct DState
 {
-    void on_enter(log_ctx& ctx) const override { ctx.events.push_back("enter:D"); }
-    void on_exit(log_ctx& ctx) const override { ctx.events.push_back("exit:D"); }
+    static void on_enter(log_ctx& ctx)  { ctx.events.push_back("enter:D"); }
+    static void on_exit(log_ctx& ctx)  { ctx.events.push_back("exit:D"); }
 };
 
-struct RejectingTransition : M::transition
+struct RejectingTransition
 {
-    bool on_guard(log_ctx& ctx) const override { return false; }
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:should-not-fire"); }
+    static bool on_guard(log_ctx& ctx)  { return false; }
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:should-not-fire"); }
 };
 
-struct ToB : M::transition
+struct ToB
 {
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:to-B"); }
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:to-B"); }
 };
-struct ToC : M::transition
+struct ToC
 {
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:to-C"); }
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:to-C"); }
 };
-struct ToD : M::transition
+struct ToD
 {
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:to-D"); }
-};
-
-
-struct SelfTransition : M::transition
-{
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:self"); }
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:to-D"); }
 };
 
-struct PingTransition : M::transition
+
+struct SelfTransition
 {
-    void on_action(log_ctx& ctx) const override { ctx.events.push_back("action:ping"); }
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:self"); }
+};
+
+struct PingTransition
+{
+    static void on_action(log_ctx& ctx)  { ctx.events.push_back("action:ping"); }
 };
 
 
 using FSM = M::Tcontroller<States, Transitions>;
 
-// The core promise of the design: the generated tables match the hand-authored baseline
-// (ControllerTests.cpp) exactly, verified at compile time.
 static_assert(States::Size == 5);
 static_assert(States::Depth == 2);
 static_assert(States::parentTable() == std::array<int, 5>{-1, 0, 0, 0, -1});

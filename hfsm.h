@@ -282,78 +282,88 @@ namespace hfsm
         }
     };
 
-    template <typename Context, typename EventType = int>
-    struct controller
+    struct base_controller
     {
-        struct state
+        using state_fn = void (*)(void* ctx_);
+        using guard_fn = bool (*)(void* ctx_);
+        using action_fn = void (*)(void* ctx_);
+
+        struct state_ops
         {
-            virtual void on_enter(Context& ctx_) const {}
-            virtual void on_exit(Context& ctx_) const {}
-            virtual void on_update(Context& ctx_) const {}
+            state_fn enter = nullptr;
+            state_fn exit = nullptr;
+            state_fn update = nullptr;
         };
 
-        struct transition
+        struct transition_ops
         {
-            virtual void on_action(Context& ctx_) const {}
-            virtual bool on_guard(Context& ctx_) const { return true; }
+            action_fn action = nullptr;
+            guard_fn guard = nullptr;
         };
 
-        struct auto_row
+        static void noop_void(void*) {}
+        static bool noop_true(void*) { return true; }
+
+        struct base_auto_row
         {
             int from = 0;
             int to = 0;
             transition_kind kind = transition_kind::normal;
-            const transition* t = nullptr;
+            int transitionIdx = 0;
 
-            constexpr auto_row() = default;
+            constexpr base_auto_row() = default;
 
-            constexpr auto_row(int from, int to, transition_kind kind, const transition* t) :
-                from(from), to(to), kind(kind), t(t)
+            constexpr base_auto_row(int from, int to, transition_kind kind, int transitionIdx) :
+                from(from), to(to), kind(kind), transitionIdx(transitionIdx)
             {
             }
 
-            static constexpr auto_row make(int from, int to, const transition* t,
-                                           transition_kind kind = transition_kind::normal)
+            static constexpr base_auto_row make(int from, int to, int transitionIdx,
+                                                 transition_kind kind = transition_kind::normal)
             {
-                return auto_row(from, to, kind, t);
+                return base_auto_row(from, to, kind, transitionIdx);
             }
         };
 
-        struct row : auto_row
+        struct base_row : base_auto_row
         {
-            EventType eventId{};
+            int eventId{};
             unsigned internal : 1;
 
-            constexpr row() : internal(0) {}
+            constexpr base_row() : internal(0) {}
 
-            constexpr row(int from, int to, EventType eventId, bool internal, transition_kind kind,
-                          const transition* t) : auto_row(from, to, kind, t), eventId(eventId), internal(internal)
+            constexpr base_row(int from, int to, int eventId, bool internal, transition_kind kind, int transitionIdx) :
+                base_auto_row(from, to, kind, transitionIdx), eventId(eventId), internal(internal)
             {
             }
 
-            static constexpr row make_normal(int from, int to, EventType eventId, const transition* t,
-                                             transition_kind kind = transition_kind::normal)
+            static constexpr base_row make_normal(int from, int to, int eventId, int transitionIdx,
+                                                   transition_kind kind = transition_kind::normal)
             {
-                return row(from, to, eventId, false, kind, t);
+                return base_row(from, to, eventId, false, kind, transitionIdx);
             }
 
-            static constexpr row make_internal(int from, EventType eventId, const transition* t,
-                                               transition_kind kind = transition_kind::normal)
+            static constexpr base_row make_internal(int from, int eventId, int transitionIdx,
+                                                     transition_kind kind = transition_kind::normal)
             {
-                return row(from, from, eventId, true, kind, t);
+                return base_row(from, from, eventId, true, kind, transitionIdx);
             }
         };
 
-        controller(Context ctx, span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
-                   span<int> path, span<const state* const> stateTable, span<const row> transitionTable,
-                   span<const auto_row> autoTransitionTable) :
-            h(parentTable, initialStateTable, historyTable, path), ctx(ctx), stateTable(stateTable),
-            transitionTable(transitionTable), autoTransitionTable(autoTransitionTable)
+        base_controller(const base_controller&) = delete;
+        base_controller& operator=(const base_controller&) = delete;
+
+        base_controller(span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
+                   span<int> path, span<const state_ops> stateTable, span<const base_row> transitionTable,
+                   span<const base_auto_row> autoTransitionTable, span<const transition_ops> transitionOpsTable) :
+            h(parentTable, initialStateTable, historyTable, path), stateTable(stateTable),
+            transitionTable(transitionTable), autoTransitionTable(autoTransitionTable),
+            transitionOpsTable(transitionOpsTable)
         {
         }
 
         // Returns false if the pending slot is occupied; caller retains the event and retries.
-        bool on_event(EventType eventId)
+        bool on_event(int eventId)
         {
             if (hasPendingEvent)
                 return false;
@@ -369,16 +379,16 @@ namespace hfsm
             {
                 if (onInit)
                     onInit(h.currentState);
-                stateTable[h.currentState]->on_enter(ctx);
+                stateTable[h.currentState].enter(ctx_ptr);
                 h.enter(h.currentState);
                 enter_path(h.initial_path_compute(h.currentState));
                 initialized = true;
             }
             process_automatic();
-            stateTable[h.currentState]->on_update(ctx);
+            stateTable[h.currentState].update(ctx_ptr);
             if (hasPendingEvent)
             {
-                EventType ev = pendingEvent;
+                int ev = pendingEvent;
                 hasPendingEvent = false;
                 dispatch_event(ev);
             }
@@ -408,12 +418,15 @@ namespace hfsm
             return restore_impl(currentState, history, count, true);
         }
 
+    protected:
+        void* ctx_ptr = nullptr;
+
     private:
         void replay_enter_path()
         {
             const int n = h.entry_path_compute(h.currentState, hierarchy::TOP_MOST_PARENT);
             for (int i = 0; i < n; ++i)
-                stateTable[h.path[i]]->on_enter(ctx);
+                stateTable[h.path[i]].enter(ctx_ptr);
         }
 
         bool restore_impl(int currentState, const int* history, std::size_t count, bool cascade)
@@ -444,7 +457,7 @@ namespace hfsm
             for (int i = 0; i < n; i++)
             {
                 int s = h.path[i];
-                stateTable[s]->on_enter(ctx);
+                stateTable[s].enter(ctx_ptr);
                 h.enter(s);
             }
         }
@@ -459,11 +472,11 @@ namespace hfsm
                 while (s != hierarchy::TOP_MOST_PARENT)
                 {
                     bool found = false;
-                    for (const auto_row& r : autoTransitionTable)
+                    for (const base_auto_row& r : autoTransitionTable)
                     {
                         if (r.from != s)
                             continue;
-                        if (!r.t->on_guard(ctx))
+                        if (!transitionOpsTable[r.transitionIdx].guard(ctx_ptr))
                             continue;
                         fire(r);
                         fired = true;
@@ -477,19 +490,19 @@ namespace hfsm
             }
         }
 
-        void dispatch_event(EventType eventId)
+        void dispatch_event(int eventId)
         {
             int s = h.currentState;
             while (s != hierarchy::TOP_MOST_PARENT)
             {
-                for (const row& r : transitionTable)
+                for (const base_row& r : transitionTable)
                 {
                     if (r.from != s || r.eventId != eventId)
                         continue;
-                    if (!r.t->on_guard(ctx))
+                    if (!transitionOpsTable[r.transitionIdx].guard(ctx_ptr))
                         continue;
                     if (r.internal)
-                        r.t->on_action(ctx);
+                        transitionOpsTable[r.transitionIdx].action(ctx_ptr);
                     else
                         fire(r);
                     return;
@@ -498,7 +511,7 @@ namespace hfsm
             }
         }
 
-        void fire(const auto_row& r)
+        void fire(const base_auto_row& r)
         {
             const int next = r.to;
             if (onTransition)
@@ -506,27 +519,192 @@ namespace hfsm
             const int lca = h.transition_lca(next);
             const int exitPathLen = h.exit_path_compute(h.currentState, lca);
             for (int i = 0; i < exitPathLen; i++)
-                stateTable[h.path[i]]->on_exit(ctx);
-            r.t->on_action(ctx);
+                stateTable[h.path[i]].exit(ctx_ptr);
+            transitionOpsTable[r.transitionIdx].action(ctx_ptr);
             enter_path(h.entry_path_compute(next, lca));
             if (h.is_composite(next))
                 enter_path(h.descend_path_compute(next, r.kind));
         }
 
         hierarchy h;
-        Context ctx;
 
         // Optional debug/test hooks - plain function pointers, no string/name knowledge here.
         void (*onInit)(int state) = nullptr;
         void (*onTransition)(int from, int to) = nullptr;
 
-        const span<const state* const> stateTable;
-        const span<const row> transitionTable;
-        const span<const auto_row> autoTransitionTable;
+        const span<const state_ops> stateTable;
+        const span<const base_row> transitionTable;
+        const span<const base_auto_row> autoTransitionTable;
+        const span<const transition_ops> transitionOpsTable;
 
-        EventType pendingEvent{};
+        int pendingEvent{};
         bool hasPendingEvent = false;
         bool initialized = false;
+    };
+
+    template <typename Context, typename EventType = int>
+    struct controller : base_controller
+    {
+        // Strips reference so we can form a plain pointer for the void* round-trip.
+        using raw_ctx = std::remove_reference_t<Context>;
+
+        template <typename T, typename = void>
+        struct has_enter : std::false_type {};
+        template <typename T>
+        struct has_enter<T, std::void_t<decltype(T::on_enter(std::declval<raw_ctx&>()))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_exit : std::false_type {};
+        template <typename T>
+        struct has_exit<T, std::void_t<decltype(T::on_exit(std::declval<raw_ctx&>()))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_update : std::false_type {};
+        template <typename T>
+        struct has_update<T, std::void_t<decltype(T::on_update(std::declval<raw_ctx&>()))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_guard : std::false_type {};
+        template <typename T>
+        struct has_guard<T, std::void_t<decltype(T::on_guard(std::declval<raw_ctx&>()))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_action : std::false_type {};
+        template <typename T>
+        struct has_action<T, std::void_t<decltype(T::on_action(std::declval<raw_ctx&>()))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_enter_any : std::false_type {};
+        template <typename T>
+        struct has_enter_any<T, std::void_t<decltype(&T::on_enter)>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_exit_any : std::false_type {};
+        template <typename T>
+        struct has_exit_any<T, std::void_t<decltype(&T::on_exit)>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_update_any : std::false_type {};
+        template <typename T>
+        struct has_update_any<T, std::void_t<decltype(&T::on_update)>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_guard_any : std::false_type {};
+        template <typename T>
+        struct has_guard_any<T, std::void_t<decltype(&T::on_guard)>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_action_any : std::false_type {};
+        template <typename T>
+        struct has_action_any<T, std::void_t<decltype(&T::on_action)>> : std::true_type {};
+
+        template <typename T>
+        static void call_enter(void* ctx_) { T::on_enter(*static_cast<raw_ctx*>(ctx_)); }
+
+        template <typename T>
+        static void call_exit(void* ctx_) { T::on_exit(*static_cast<raw_ctx*>(ctx_)); }
+
+        template <typename T>
+        static void call_update(void* ctx_) { T::on_update(*static_cast<raw_ctx*>(ctx_)); }
+
+        template <typename T>
+        static bool call_guard(void* ctx_) { return T::on_guard(*static_cast<raw_ctx*>(ctx_)); }
+
+        template <typename T>
+        static void call_action(void* ctx_) { T::on_action(*static_cast<raw_ctx*>(ctx_)); }
+
+        template <typename T>
+        static constexpr state_fn enter_fn()
+        {
+            if constexpr (has_enter<T>::value) return &call_enter<T>;
+            else
+            {
+                static_assert(!has_enter_any<T>::value,
+                    "T::on_enter exists but doesn't match the required signature "
+                    "static void on_enter(Context) ");
+                return &noop_void;
+            }
+        }
+
+        template <typename T>
+        static constexpr state_fn exit_fn()
+        {
+            if constexpr (has_exit<T>::value) return &call_exit<T>;
+            else
+            {
+                static_assert(!has_exit_any<T>::value,
+                    "T::on_exit exists but doesn't match the required signature "
+                    "static void on_exit(Context) ");
+                return &noop_void;
+            }
+        }
+
+        template <typename T>
+        static constexpr state_fn update_fn()
+        {
+            if constexpr (has_update<T>::value) return &call_update<T>;
+            else
+            {
+                static_assert(!has_update_any<T>::value,
+                    "T::on_update exists but doesn't match the required signature "
+                    "static void on_update(Context) ");
+                return &noop_void;
+            }
+        }
+
+        template <typename T>
+        static constexpr guard_fn guard_fn_for()
+        {
+            if constexpr (has_guard<T>::value) return &call_guard<T>;
+            else
+            {
+                static_assert(!has_guard_any<T>::value,
+                    "T::on_guard exists but doesn't match the required signature "
+                    "static bool on_guard(Context) ");
+                return &noop_true;
+            }
+        }
+
+        template <typename T>
+        static constexpr action_fn action_fn_for()
+        {
+            if constexpr (has_action<T>::value) return &call_action<T>;
+            else
+            {
+                static_assert(!has_action_any<T>::value,
+                    "T::on_action exists but doesn't match the required signature "
+                    "static void on_action(Context) ");
+                return &noop_void;
+            }
+        }
+
+        template <typename T>
+        static constexpr state_ops make_state_ops()
+        {
+            return state_ops{enter_fn<T>(), exit_fn<T>(), update_fn<T>()};
+        }
+
+        template <typename T>
+        static constexpr transition_ops make_transition_ops()
+        {
+            return transition_ops{action_fn_for<T>(), guard_fn_for<T>()};
+        }
+
+        bool on_event(EventType eventId) { return base_controller::on_event(static_cast<int>(eventId)); }
+
+        controller(Context ctx_, span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
+                   span<int> path, span<const state_ops> stateTable, span<const base_row> transitionTable,
+                   span<const base_auto_row> autoTransitionTable, span<const transition_ops> transitionOpsTable) :
+            base_controller(parentTable, initialStateTable, historyTable, path, stateTable, transitionTable,
+                             autoTransitionTable, transitionOpsTable),
+            ctx(ctx_)
+        {
+            // ctx member is now initialized; safe to take its stable address.
+            this->ctx_ptr = &this->ctx;
+        }
+
+    private:
+        Context ctx;
     };
 
     template <typename Self, typename First, typename... Rest>
@@ -587,8 +765,6 @@ namespace hfsm
             static constexpr int value = list_index_of<T, List>::value;
         };
 
-        // list_none -> -1: a root's parent / a leaf's initial child has no index, and must skip
-        // the index_of static_assert above rather than be treated as a missing tag.
         template <typename List>
         struct list_resolve_index<list_none, List>
         {
@@ -597,6 +773,54 @@ namespace hfsm
 
         template <typename T, typename List>
         inline constexpr int resolve_index_v = list_resolve_index<T, List>::value;
+
+        ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+        template <typename T, typename List>
+        struct list_contains;
+
+        template <typename T, typename... Ts>
+        struct list_contains<T, list<Ts...>> : std::bool_constant<(std::is_same_v<T, Ts> || ...)>
+        {
+        };
+
+        template <typename T, typename List>
+        inline constexpr bool list_contains_v = list_contains<T, List>::value;
+
+        template <typename List>
+        struct list_size;
+
+        template <typename... Ts>
+        struct list_size<list<Ts...>>
+        {
+            static constexpr std::size_t value = sizeof...(Ts);
+        };
+
+        template <typename List>
+        inline constexpr std::size_t list_size_v = list_size<List>::value;
+
+        template <typename List>
+        struct make_unique;
+
+        template <>
+        struct make_unique<list<>>
+        {
+            using type = list<>;
+        };
+
+        template <typename T, typename... Rest>
+        struct make_unique<list<T, Rest...>>
+        {
+        private:
+            using rest_unique = typename make_unique<list<Rest...>>::type;
+
+        public:
+            using type = std::conditional_t<list_contains_v<T, rest_unique>, rest_unique,
+                                             list_concat_t<list<T>, rest_unique>>;
+        };
+
+        template <typename List>
+        using make_unique_t = typename make_unique<List>::type;
 
         ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -627,8 +851,6 @@ namespace hfsm
                                        typename flatten_siblings<Parent, Rest...>::type>;
         };
 
-        // a composite's first child can itself be a composite - we need its *tag* (Self), not the
-        // whole Composite<...> type, so the initial-child slot resolves against Tags later.
         template <typename Node>
         struct node_tag
         {
@@ -765,25 +987,11 @@ namespace hfsm
 
         template <typename... States>
         using Root = StateTable<flatten_t<States...>>;
-
-        ////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
-        // one shared instance per type - same T always resolves to the same static member, which
-        // gives a stable pointer to drop into the state/transition tables.
-        template <typename T>
-        struct instancer
-        {
-            static constexpr T value{};
-        };
     } // namespace utils
 
-    template <typename Context, typename EventType = int>
+    template <typename Context_, typename EventType = int>
     struct Machine
     {
-        using state = typename controller<Context, EventType>::state;
-        using transition = typename controller<Context, EventType>::transition;
-        using row = typename controller<Context, EventType>::row;
-        using auto_row = typename controller<Context, EventType>::auto_row;
 
         template <typename From, typename To, EventType EventId, typename TransitionType,
                   transition_kind Kind = transition_kind::normal>
@@ -840,20 +1048,17 @@ namespace hfsm
 
             using Base = utils::Root<States...>;
 
-            static constexpr std::array<const state* const, Base::Size> states()
+            static constexpr std::array<base_controller::state_ops, Base::Size> state_ops_table()
             {
-                return states_of(typename Base::Tags{});
+                return state_ops_of(typename Base::Tags{});
             }
 
         private:
             template <typename... Tags>
-            static constexpr std::array<const state* const, sizeof...(Tags)> states_of(utils::list<Tags...>)
+            static constexpr std::array<base_controller::state_ops, sizeof...(Tags)>
+            state_ops_of(utils::list<Tags...>)
             {
-                static_assert((std::is_base_of_v<state, Tags> && ...),
-                              "all state tags must derive from Machine<Context>::state");
-                static_assert((std::is_default_constructible_v<Tags> && ...),
-                              "all state tags must be default-constructible");
-                return {&utils::instancer<Tags>::value...};
+                return {controller<Context_, EventType>::template make_state_ops<Tags>()...};
             }
         };
 
@@ -862,6 +1067,14 @@ namespace hfsm
         {
             // Compile-time list of every transition's Meta, for tooling (e.g. diagram export).
             using metas = utils::list<typename Entries::Meta...>;
+
+            using TransitionTypes = utils::make_unique_t<utils::list<typename Entries::Meta::transition_type...>>;
+
+            static constexpr std::array<base_controller::transition_ops, utils::list_size_v<TransitionTypes>>
+            transition_ops_table()
+            {
+                return transition_ops_of(TransitionTypes{});
+            }
 
         private:
             template <typename T>
@@ -877,32 +1090,39 @@ namespace hfsm
             static constexpr std::size_t AutoCount = (0 + ... + (is_auto<Entries>::value ? 1 : 0));
             static constexpr std::size_t EventCount = sizeof...(Entries) - AutoCount;
 
+            template <typename... Ts>
+            static constexpr std::array<base_controller::transition_ops, sizeof...(Ts)>
+            transition_ops_of(utils::list<Ts...>)
+            {
+                return {controller<Context_, EventType>::template make_transition_ops<Ts>()...};
+            }
+
         public:
             template <typename Tags>
-            static constexpr std::array<row, EventCount> event_rows()
+            static constexpr std::array<base_controller::base_row, EventCount> event_rows()
             {
-                std::array<row, EventCount> result{};
-                std::size_t i = 0;
+                std::array<base_controller::base_row, EventCount> result{};
+                std::size_t idx = 0;
                 auto fill = [&](auto entry)
                 {
                     using E = decltype(entry);
                     if constexpr (!is_auto<E>::value)
-                        result[i++] = make_row<Tags>(entry);
+                        result[idx++] = make_row<Tags>(entry);
                 };
                 (fill(Entries{}), ...);
                 return result;
             }
 
             template <typename Tags>
-            static constexpr std::array<auto_row, AutoCount> auto_rows()
+            static constexpr std::array<base_controller::base_auto_row, AutoCount> auto_rows()
             {
-                std::array<auto_row, AutoCount> result{};
-                std::size_t i = 0;
+                std::array<base_controller::base_auto_row, AutoCount> result{};
+                std::size_t idx = 0;
                 auto fill = [&](auto entry)
                 {
                     using E = decltype(entry);
                     if constexpr (is_auto<E>::value)
-                        result[i++] = make_auto_row<Tags>(entry);
+                        result[idx++] = make_auto_row<Tags>(entry);
                 };
                 (fill(Entries{}), ...);
                 return result;
@@ -911,52 +1131,43 @@ namespace hfsm
         private:
             template <typename Tags, typename From, typename To, EventType EventId, typename TransitionType,
                       transition_kind Kind>
-            static constexpr row make_row(Transition<From, To, EventId, TransitionType, Kind>)
+            static constexpr base_controller::base_row make_row(Transition<From, To, EventId, TransitionType, Kind>)
             {
-                static_assert(std::is_base_of_v<transition, TransitionType>,
-                              "transition type must derive from Machine<Context, EventType>::transition");
-                static_assert(std::is_default_constructible_v<TransitionType>,
-                              "transition type must be default-constructible");
-                return row::make_normal(utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>, EventId,
-                                        &utils::instancer<TransitionType>::value, Kind);
+                return base_controller::base_row::make_normal(
+                    utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>,
+                    static_cast<int>(EventId), utils::resolve_index_v<TransitionType, TransitionTypes>, Kind);
             }
 
             template <typename Tags, typename From, EventType EventId, typename TransitionType>
-            static constexpr row make_row(InternalTransition<From, EventId, TransitionType>)
+            static constexpr base_controller::base_row make_row(InternalTransition<From, EventId, TransitionType>)
             {
-                static_assert(std::is_base_of_v<transition, TransitionType>,
-                              "transition type must derive from Machine<Context, EventType>::transition");
-                static_assert(std::is_default_constructible_v<TransitionType>,
-                              "transition type must be default-constructible");
-                return row::make_internal(utils::resolve_index_v<From, Tags>, EventId,
-                                          &utils::instancer<TransitionType>::value);
+                return base_controller::base_row::make_internal(
+                    utils::resolve_index_v<From, Tags>, static_cast<int>(EventId),
+                    utils::resolve_index_v<TransitionType, TransitionTypes>);
             }
 
             template <typename Tags, typename From, typename To, typename TransitionType, transition_kind Kind>
-            static constexpr auto_row make_auto_row(AutomaticTransition<From, To, TransitionType, Kind>)
+            static constexpr base_controller::base_auto_row
+            make_auto_row(AutomaticTransition<From, To, TransitionType, Kind>)
             {
-                static_assert(std::is_base_of_v<transition, TransitionType>,
-                              "transition type must derive from Machine<Context>::transition");
-                static_assert(std::is_default_constructible_v<TransitionType>,
-                              "transition type must be default-constructible");
                 static_assert(!std::is_same_v<From, To>,
                               "AutomaticTransition<From, To, ...>: From == To is an infinite loop");
-                return auto_row::make(utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>,
-                                      &utils::instancer<TransitionType>::value, Kind);
+                return base_controller::base_auto_row::make(
+                    utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>,
+                    utils::resolve_index_v<TransitionType, TransitionTypes>, Kind);
             }
         };
 
         template <typename StateTable, typename TransitionTable>
-        struct Tcontroller : controller<Context, EventType>
+        struct Tcontroller : controller<Context_, EventType>
         {
         protected:
-            // these must be static constexpr, not locals: the controller stores non-owning spans
-            // over them, so they need storage that outlives the ctor or the spans dangle.
             static constexpr auto parentTable = StateTable::parentTable();
             static constexpr auto initialStateTable = StateTable::initialStateTable();
-            static constexpr auto stateTable = StateTable::states();
+            static constexpr auto stateOpsTable = StateTable::state_ops_table();
             static constexpr auto eventRows = TransitionTable::template event_rows<typename StateTable::Tags>();
             static constexpr auto autoRows = TransitionTable::template auto_rows<typename StateTable::Tags>();
+            static constexpr auto transitionOpsTable = TransitionTable::transition_ops_table();
 
             static constexpr auto make_history_table() noexcept
             {
@@ -970,9 +1181,9 @@ namespace hfsm
             std::array<int, StateTable::Size> historyTable{make_history_table()};
 
         public:
-            explicit Tcontroller(Context ctx) :
-                controller<Context, EventType>(ctx, parentTable, initialStateTable, historyTable, path, stateTable,
-                                               eventRows, autoRows)
+            explicit Tcontroller(Context_ ctx) :
+                controller<Context_, EventType>(ctx, parentTable, initialStateTable, historyTable, path, stateOpsTable,
+                                               eventRows, autoRows, transitionOpsTable)
             {
             }
 
@@ -989,7 +1200,6 @@ namespace hfsm
             }
         };
     };
-
 } // namespace hfsm
 
 #endif // HFSM_H

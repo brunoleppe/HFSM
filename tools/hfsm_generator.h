@@ -72,22 +72,37 @@ namespace hfsm::diagram
             }
         }
 
-        // The declaring class of a const member function. When a transition type T inherits
-        // on_guard/on_action unchanged, &T::member resolves to the base `transition` class;
-        // when T overrides it, the pointer-to-member is qualified by T itself.
-        template <typename C, typename R, typename... A>
-        C member_class_of(R (C::*)(A...) const);
+        // A transition type "has" a guard/action if it defines the corresponding static
+        // member. Transition types are duck-typed (no common base), so plain existence
+        // detection is exactly the right signal for whether to emit the label segment.
+        template <typename T, typename = void>
+        struct has_guard_member : std::false_type
+        {
+        };
+        template <typename T>
+        struct has_guard_member<T, std::void_t<decltype(&T::on_guard)>> : std::true_type
+        {
+        };
+
+        template <typename T, typename = void>
+        struct has_action_member : std::false_type
+        {
+        };
+        template <typename T>
+        struct has_action_member<T, std::void_t<decltype(&T::on_action)>> : std::true_type
+        {
+        };
 
         template <typename TT>
         constexpr bool has_guard()
         {
-            return std::is_same_v<TT, decltype(member_class_of(&TT::on_guard))>;
+            return has_guard_member<TT>::value;
         }
 
         template <typename TT>
         constexpr bool has_action()
         {
-            return std::is_same_v<TT, decltype(member_class_of(&TT::on_action))>;
+            return has_action_member<TT>::value;
         }
 
         // Optional labels from hfsm_annotations.h (or any sibling constexpr member of the

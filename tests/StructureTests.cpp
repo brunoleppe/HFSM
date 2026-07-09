@@ -10,30 +10,29 @@
 
 struct Ctx {};
 using ctrl     = hfsm::controller<Ctx>;
-using row      = ctrl::row;
-using auto_row = ctrl::auto_row;
+using row      = hfsm::base_controller::base_row;
+using auto_row = hfsm::base_controller::base_auto_row;
 
-struct Noop : ctrl::transition {};
-constexpr Noop noop{};
+constexpr int kNoop = 0;
 
 // --- no_duplicate_triggers ---
 
 static_assert(hfsm::structure::detail::no_duplicate_triggers(std::array<row, 0>{}));
 
 static_assert(hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 1, &noop),
-    row::make_normal(0, 1, 2, &noop), // same from, different eventId
+    row::make_normal(0, 1, 1, kNoop),
+    row::make_normal(0, 1, 2, kNoop), // same from, different eventId
 }));
 
 static_assert(!hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 1, &noop),
-    row::make_normal(0, 2, 1, &noop), // same from + eventId, different to
+    row::make_normal(0, 1, 1, kNoop),
+    row::make_normal(0, 2, 1, kNoop), // same from + eventId, different to
 }));
 
 static_assert(!hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 5, &noop),
-    row::make_normal(1, 2, 7, &noop),
-    row::make_normal(0, 2, 5, &noop), // duplicates row[0]
+    row::make_normal(0, 1, 5, kNoop),
+    row::make_normal(1, 2, 7, kNoop),
+    row::make_normal(0, 2, 5, kNoop), // duplicates row[0]
 }));
 
 // --- no_auto_self_loops ---
@@ -41,16 +40,16 @@ static_assert(!hfsm::structure::detail::no_duplicate_triggers(std::array{
 static_assert(hfsm::structure::detail::no_auto_self_loops(std::array<auto_row, 0>{}));
 
 static_assert(hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 1, &noop),
+    auto_row::make(0, 1, kNoop),
 }));
 
 static_assert(!hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 0, &noop), // from == to
+    auto_row::make(0, 0, kNoop), // from == to
 }));
 
 static_assert(!hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 1, &noop),
-    auto_row::make(2, 2, &noop), // self-loop anywhere in the table is caught
+    auto_row::make(0, 1, kNoop),
+    auto_row::make(2, 2, kNoop), // self-loop anywhere in the table is caught
 }));
 
 // ============================================================
@@ -59,13 +58,13 @@ static_assert(!hfsm::structure::detail::no_auto_self_loops(std::array{
 
 using M = hfsm::Machine<Ctx>;
 
-struct Root  : M::state {};
-struct A     : M::state {};
-struct B     : M::state {};
-struct C     : M::state {};
-struct D     : M::state {};
-struct EvT   : M::transition {};
-struct AutoT : M::transition {};
+struct Root  {};
+struct A     {};
+struct B     {};
+struct C     {};
+struct D     {};
+struct EvT   {};
+struct AutoT {};
 
 // Event-driven only
 using EventStates       = M::Root<hfsm::Composite<Root, A, B>>;

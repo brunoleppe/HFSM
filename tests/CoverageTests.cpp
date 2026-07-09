@@ -38,10 +38,10 @@ enum class Ev
 using M = Machine<Ctx&, Ev>;
 
 #define STATE(name, label)                                                                                              \
-    struct name : M::state                                                                                             \
+    struct name                                                                                            \
     {                                                                                                                  \
-        void on_enter(Ctx& c) const override { c.events.push_back("enter:" label); }                                  \
-        void on_exit(Ctx& c) const override { c.events.push_back("exit:" label); }                                    \
+        static void on_enter(Ctx& c) { c.events.push_back("enter:" label); }                                  \
+        static void on_exit(Ctx& c) { c.events.push_back("exit:" label); }                                    \
     }
 
 STATE(RootState, "Root");
@@ -54,7 +54,7 @@ STATE(B2, "B2");
 STATE(C, "C");
 #undef STATE
 
-struct Noop : M::transition {};
+struct Noop {};
 
 using States =
     M::Root<Composite<RootState, Composite<A, A1, A2>, Composite<B, B1, B2>, C>>;

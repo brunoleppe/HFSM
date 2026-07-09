@@ -15,7 +15,9 @@ order must be deterministic per clock tick.
 - **No heap, no exceptions**: all tables are `constexpr`; storage lives in the machine object.
 - **Tick-based**: update() drives execution — each call runs auto-transitions, then on_update, then the queued event, in that order. Dispatch never re-enters the engine.
 - **Context by reference**: every callback receives `Context&`. States and transitions hold
-  no data of their own.
+  no data of their own — they are duck-typed tags with `static` callbacks, never instantiated.
+- **Single-threaded by design**: a machine is a single-owner object with no internal locking;
+  drive each instance from one thread (see [Thread safety](#thread-safety)).
 - **Compile-time verification**: hierarchy correctness checked with `static_assert`; a typo'd
   state tag is a hard compile error. Optional `hfsm::structure::validate<FSM>()` adds deeper
   checks (duplicate triggers, automatic self-loops) at the call site.
@@ -37,22 +39,22 @@ enum class Events{
 struct AppCtx { bool powered = false; };
 using M = hfsm::Machine<AppCtx&, Events>;
 
-struct RootState : M::state {};
+struct RootState {};
 
-struct Off : M::state {
-    void on_enter(AppCtx& ctx) const override { ctx.powered = false; }
+struct Off {
+    static void on_enter(AppCtx& ctx) { ctx.powered = false; }
 };
 
-struct On : M::state {
-    void on_enter(AppCtx& ctx) const override { ctx.powered = true; }
+struct On {
+    static void on_enter(AppCtx& ctx) { ctx.powered = true; }
 };
 
-struct Toggle : M::transition {
-    // bool on_guard(AppCtx& ctx) const override { return true; } // default guard
-    void on_action(AppCtx& ctx) const override{
+struct Toggle {
+    // static bool on_guard(AppCtx& ctx) { return true; } // omit for the default (always-true) guard
+    static void on_action(AppCtx& ctx) {
         std::cout << "Toggling power" << std::endl;
-    } 
-};   
+    }
+};
 
 using States = M::Root<hfsm::Composite<RootState, Off, On>>;  // Off is initial child
 using Transitions = M::Transitions<
@@ -82,8 +84,8 @@ int main() {
 
 1. Define a `Context` struct — the shared data carrier for all callbacks.
 2. Alias `using M = hfsm::Machine<Context&>;` (add `EventType` as a second arg for typed events).
-3. Derive states from `M::state`; override `on_enter`, `on_exit`, `on_update` as needed.
-4. Derive transitions from `M::transition`; override `on_guard` (return `false` to reject) and `on_action`.
+3. Write each state as a plain struct with any of the `static` callbacks `on_enter`, `on_exit`, `on_update` — provide only the ones you need.
+4. Write each transition as a plain struct with `static` callbacks `on_guard` (return `false` to reject) and/or `on_action` — omit either to accept the default.
 5. Declare `M::Root<Composite<...>>` and `M::Transitions<...>`.
 6. Instantiate `M::Tcontroller<States, Transitions>`, then call `update()` every tick.
 
@@ -108,7 +110,10 @@ Composite<RootState, Idle, Composite<Active, Listening, Transmitting>, Sleep>
   └── Sleep
 ```
 
-`M::state` is the base; all three callbacks have default no-op implementations.
+A state is just a tag type — it derives from nothing. Supply any subset of the `static` callbacks
+`on_enter`, `on_exit`, `on_update`; each one you omit defaults to a no-op. A callback with the
+wrong signature (not `static`, wrong parameter type) is a hard compile error, so typos don't
+silently fall back to the no-op.
 
 ### Events and typed event IDs
 
@@ -137,19 +142,20 @@ M::Transition<Idle, Active, Events::EVT_START, StartTransition>
 ### Guard and action
 
 ```cpp
-struct MyTransition : M::transition {
-    bool on_guard(AppCtx& ctx) const override { return ctx.ready; }  // return false to block
-    void on_action(AppCtx& ctx) const override { ctx.ready = false; }
+struct MyTransition {
+    static bool on_guard(AppCtx& ctx) { return ctx.ready; }  // return false to block
+    static void on_action(AppCtx& ctx) { ctx.ready = false; }
 };
 ```
 
 If the guard returns `false`, the engine skips the row and continues bubbling up. Multiple rows with
-the same source state and event form a priority chain — first guard that passes wins.
+the same source state and event form a priority chain — first guard that passes wins. Omit `on_guard`
+to accept unconditionally; omit `on_action` for a transition that only moves state.
 
-State and transition types must be stateless and default-constructible. The engine holds a single
-`constexpr` instance of each type — shared across all machines — so member variables would be
-silently aliased between instances. All virtual methods are `const`; the context is the only valid
-location for side effects.
+State and transition types are pure compile-time tags: they carry no data and are never instantiated —
+the engine only takes the address of their `static` callbacks. Because there is no per-type instance,
+any member variables would be pointless (there is nowhere to store them per machine); the `Context&`
+passed to every callback is the only valid location for state.
 
 ### Event dispatch and bubbling
 
@@ -280,11 +286,11 @@ Place above the overridden method inside a transition struct; each expands to a 
 unannotated transitions fall back to generic markers, and the core is never aware of them.
 
 ```cpp
-struct AdvanceToRed : M::transition {
+struct AdvanceToRed {
     HFSM_ACTION("ActionToRed")
-    void on_action(int&) const override;
+    static void on_action(int&);
     HFSM_GUARD("ToRedGuard")
-    bool on_guard(int&) const override;
+    static bool on_guard(int&);
 };
 ```
 
@@ -301,13 +307,13 @@ std::cout << hfsm::diagram::to_plantuml<States, Transitions>("Traffic Light");
 ```
 
 Edge labels follow UML `event [guard] / action`, each segment emitted only when present. Guard/action
-presence is detected from whether the transition type overrides `on_guard` / `on_action` (via the
-declaring class of the member pointer); the bracketed/slash text is the `HFSM_GUARD` / `HFSM_ACTION`
-label when annotated, otherwise the generic `Guard` / `Action`.
+presence is detected from whether the transition type defines a `static on_guard` / `on_action`; the
+bracketed/slash text is the `HFSM_GUARD` / `HFSM_ACTION` label when annotated, otherwise the generic
+`Guard` / `Action`.
 
 | Transition | Emitted label |
 |---|---|
-| no overrides | `Green --> Yellow : TICK` |
+| no guard/action | `Green --> Yellow : TICK` |
 | `on_guard`, unannotated | `… : TICK [Guard]` |
 | `on_guard` + `HFSM_GUARD("Ready")` | `… : TICK [Ready]` |
 | `on_action` + `HFSM_ACTION("Move")` | `… : TICK/Move` |
@@ -361,8 +367,8 @@ Schema rules:
 - `event` is omitted for automatic transitions; `automatic: true` is emitted instead.
 - `internal: true` is emitted only when the transition is internal.
 - `kind` is omitted for `normal`; `"shallow"` or `"deep"` otherwise.
-- `guard` and `action` are omitted when the transition type does not override the
-  corresponding virtual method.
+- `guard` and `action` are omitted when the transition type does not define the
+  corresponding `static` callback.
 
 The two export functions (`to_plantuml`, `to_yaml`) share the same edge-collection pass;
 both reflect `HFSM_ACTION` / `HFSM_GUARD` labels when present.
@@ -433,30 +439,52 @@ engine is never called from inside a callback.
 States and transitions store nothing. Every callback receives `Context&` — the entire shared state
 of the machine lives there. This makes unit-testing trivial (construct a context, observe it after
 `update()`), enables the same transition type to be reused across different machines, and means
-states are true singletons with no per-instance cost.
+state/transition types are never instantiated at all.
 
-### `instancer<T>` — zero-cost state and transition singletons 
+### Type erasure — no virtuals, no per-type instances
 
-```cpp
-template <typename T>
-struct instancer { static constexpr T value{}; };
-```
+State and transition tags are duck-typed: the runtime engine lives in a non-template
+`base_controller` and stores each callback as a plain function pointer (`void (*)(void*)`).
+The templated `controller<Context, EventType>` layer only synthesizes a tiny thunk per type
+that recovers the concrete `Context&` from the `void*` and forwards to your `static` callback.
+Detection is via SFINAE on the expected signature, with a `static_assert` that fires when a
+callback of the right name but wrong signature is present (so typos are caught, not ignored).
 
-One `constexpr` instance per type. The address is stable at link time and serves as the canonical
-identity for that state or transition in the table. No allocation, no indirection beyond the vtable
-call that was already there.
+This has three consequences the previous virtual-based design did not:
+
+- **No template bloat.** The dispatch engine (`update`, event bubbling, LCA / path computation,
+  history) is compiled once in `base_controller`, not re-instantiated per `Context`/`EventType`.
+- **Smaller footprint.** No vtables and no per-type instances; transition rows reference their
+  ops by a small integer index into a de-duplicated ops table rather than by pointer.
+- **One indirection per call.** A single function-pointer call replaces the two-load virtual
+  dispatch — and there is nothing to instantiate, so states/transitions cost zero bytes of storage.
 
 ### `constexpr` tables
 
-`parentTable`, `initialStateTable`, `stateTable`, `eventRows`, and `autoRows` are all `static
-constexpr` members of `Tcontroller`. They are evaluated entirely at compile time; the generated
-machine object carries only mutable runtime state (current state, history table, pending event).
-A `static_assert` fires if a state tag appears twice, a referenced tag isn't in the tree, or the
-number of states overflows `int`.
+`parentTable`, `initialStateTable`, `stateOpsTable`, `transitionOpsTable`, `eventRows`, and
+`autoRows` are all `static constexpr` members of `Tcontroller`. They are evaluated entirely at
+compile time; the generated machine object carries only mutable runtime state (current state,
+history table, pending event). A `static_assert` fires if a state tag appears twice, a referenced
+tag isn't in the tree, or the number of states overflows `int`.
 
-### No RTTI, no `dynamic_cast`
+### No RTTI, no virtuals
 
-Dispatch goes through the vtable only. The library compiles and runs correctly with `-fno-rtti`.
+Dispatch goes through plain function pointers — there are no virtual functions and no vtables.
+The library compiles and runs correctly with `-fno-rtti` (and has nothing that would need
+`-fno-exceptions` relaxed either).
+
+### Thread safety
+
+The machine is **not** thread-safe, by design. A `Tcontroller` is a single-owner object: all of
+its mutating methods — `update()`, `on_event()`, `restore()` / `restore_cascade()` — read and
+write the same unsynchronized state (current state, history table, pending-event slot) with no
+internal locking. Calling any of them concurrently on the same instance is a data race.
+
+This is deliberate: locking policy belongs to the application, and forcing a mutex into every tick
+would penalize the common embedded case of a single control loop. The supported patterns are to
+drive each machine from one thread, or to serialize access behind your own mutex. Distinct
+`Tcontroller` instances are fully independent and may be driven from different threads without
+coordination (the shared `constexpr` tables are read-only).
 
 ### C++17 compatibility
 
@@ -472,8 +500,8 @@ no C++17 equivalent.
 | Entity | Purpose |
 |---|---|
 | `hfsm::Machine<Context, EventType = int>` | Top-level alias hub; sets event ID type for all transitions |
-| `M::state` | Base for user states; override `on_enter`, `on_exit`, `on_update` |
-| `M::transition` | Base for user transitions; override `on_guard`, `on_action` |
+| *state tag* (any struct) | `static on_enter` / `on_exit` / `on_update`, each optional (defaults to no-op) |
+| *transition tag* (any struct) | `static on_guard` (default `true`) / `on_action` (default no-op), each optional |
 | `M::Transition<From, To, Evt, T, [Kind]>` | External transition; `Evt` must be `EventType` |
 | `M::InternalTransition<State, Evt, T>` | Internal transition (action only); `Evt` must be `EventType` |
 | `M::Root<Composite<...>, ...>` | Declares state hierarchy |

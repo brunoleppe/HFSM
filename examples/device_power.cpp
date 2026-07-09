@@ -29,64 +29,64 @@ using M = hfsm::Machine<DeviceCtx&, Cmd>;
 
 // ── states ────────────────────────────────────────────────────────────────
 
-struct DeviceRoot : M::state
+struct DeviceRoot
 {
-    void on_enter(DeviceCtx& ctx) const override { ctx.log.push_back("enter:Root");   }
-    void on_exit(DeviceCtx& ctx)  const override { ctx.log.push_back("exit:Root");    }
+    static void on_enter(DeviceCtx& ctx) { ctx.log.push_back("enter:Root");   }
+    static void on_exit(DeviceCtx& ctx)  { ctx.log.push_back("exit:Root");    }
 };
 
-struct Active : M::state
+struct Active
 {
-    void on_enter(DeviceCtx& ctx) const override { ctx.log.push_back("enter:Active"); }
-    void on_exit(DeviceCtx& ctx)  const override { ctx.log.push_back("exit:Active");  }
+    static void on_enter(DeviceCtx& ctx) { ctx.log.push_back("enter:Active"); }
+    static void on_exit(DeviceCtx& ctx)  { ctx.log.push_back("exit:Active");  }
 };
 
-struct Running : M::state
+struct Running
 {
-    void on_enter(DeviceCtx& ctx) const override { ctx.log.push_back("enter:Running"); }
-    void on_exit(DeviceCtx& ctx)  const override { ctx.log.push_back("exit:Running");  }
+    static void on_enter(DeviceCtx& ctx) { ctx.log.push_back("enter:Running"); }
+    static void on_exit(DeviceCtx& ctx)  { ctx.log.push_back("exit:Running");  }
 };
 
-struct Saving : M::state
+struct Saving
 {
-    void on_enter(DeviceCtx& ctx) const override { ctx.log.push_back("enter:Saving"); }
-    void on_exit(DeviceCtx& ctx)  const override { ctx.log.push_back("exit:Saving");  }
+    static void on_enter(DeviceCtx& ctx) { ctx.log.push_back("enter:Saving"); }
+    static void on_exit(DeviceCtx& ctx)  { ctx.log.push_back("exit:Saving");  }
 };
 
-struct Sleep : M::state
+struct Sleep
 {
-    void on_enter(DeviceCtx& ctx) const override { ctx.log.push_back("enter:Sleep"); }
-    void on_exit(DeviceCtx& ctx)  const override { ctx.log.push_back("exit:Sleep");  }
+    static void on_enter(DeviceCtx& ctx) { ctx.log.push_back("enter:Sleep"); }
+    static void on_exit(DeviceCtx& ctx)  { ctx.log.push_back("exit:Sleep");  }
 };
 
 // ── transitions ───────────────────────────────────────────────────────────
 
-struct SetPowerSave : M::transition
+struct SetPowerSave
 {
-    void on_action(DeviceCtx& ctx) const override
+    static void on_action(DeviceCtx& ctx)
     {
         ctx.savePower = true;
         ctx.log.push_back("action:power-save");
     }
 };
 
-struct EnterSaving : M::transition
+struct EnterSaving
 {
-    bool on_guard(DeviceCtx& ctx) const override { return ctx.savePower; }
-    void on_action(DeviceCtx& ctx) const override { ctx.log.push_back("action:enter-saving"); }
+    static bool on_guard(DeviceCtx& ctx) { return ctx.savePower; }
+    static void on_action(DeviceCtx& ctx) { ctx.log.push_back("action:enter-saving"); }
 };
 
-struct SetFullPower : M::transition
+struct SetFullPower
 {
-    void on_action(DeviceCtx& ctx) const override
+    static void on_action(DeviceCtx& ctx)
     {
         ctx.savePower = false;
         ctx.log.push_back("action:full-power");
     }
 };
 
-struct GoSleep  : M::transition { void on_action(DeviceCtx& ctx) const override { ctx.log.push_back("action:sleep"); } };
-struct GoActive : M::transition { void on_action(DeviceCtx& ctx) const override { ctx.log.push_back("action:wake");  } };
+struct GoSleep  { static void on_action(DeviceCtx& ctx) { ctx.log.push_back("action:sleep"); } };
+struct GoActive { static void on_action(DeviceCtx& ctx) { ctx.log.push_back("action:wake");  } };
 
 // ── wiring ────────────────────────────────────────────────────────────────
 

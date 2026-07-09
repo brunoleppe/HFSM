@@ -27,11 +27,11 @@ using Transitions = M::Transitions<
 >;
 using FSM = M::Tcontroller<States, Transitions>;
 
-struct RootState : M::state {};
-struct Green  : M::state { void on_enter(int&) const override { std::cout << "Green\n";  } };
-struct Yellow : M::state { void on_enter(int&) const override { std::cout << "Yellow\n"; } };
-struct Red    : M::state { void on_enter(int&) const override { std::cout << "Red\n";    } };
-struct Advance : M::transition {};
+struct RootState {};
+struct Green  { static void on_enter(int&) { std::cout << "Green\n";  } };
+struct Yellow { static void on_enter(int&) { std::cout << "Yellow\n"; } };
+struct Red    { static void on_enter(int&) { std::cout << "Red\n";    } };
+struct Advance {};
 
 int main()
 {

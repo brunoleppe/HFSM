@@ -5,7 +5,7 @@
 #include <vector>
 #include "hfsm.h"
 
-// Exercises controller::save / restore / restore_cascade / layout_digest.
+// Exercises controller::save / restore / restore_cascade
 //
 // Tree:
 //   Root
@@ -37,15 +37,15 @@ enum class Events
 
 using M = Machine<log_ctx&, Events>;
 
-struct RootState : M::state {};
-struct Idle : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Idle"); } };
-struct Work : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Work"); } };
-struct Step1 : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Step1"); } };
-struct Step2 : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Step2"); } };
-struct Step3 : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Step3"); } };
-struct Done : M::state { void on_enter(log_ctx& c) const override { c.events.push_back("enter:Done"); } };
+struct RootState  {};
+struct Idle  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Idle"); } };
+struct Work  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Work"); } };
+struct Step1  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Step1"); } };
+struct Step2  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Step2"); } };
+struct Step3  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Step3"); } };
+struct Done  { static void on_enter(log_ctx& c) { c.events.push_back("enter:Done"); } };
 
-struct Noop : M::transition {};
+struct Noop {};
 
 using States = M::Root<Composite<RootState, Idle, Composite<Work, Step1, Step2, Step3>, Done>>;
 using Transitions = M::Transitions<
@@ -62,9 +62,9 @@ static_assert(States::parentTable() == std::array<int, 7>{-1, 0, 0, 2, 2, 2, 0})
 static_assert(States::initialStateTable() == std::array<int, 7>{1, -1, 3, -1, -1, -1, -1});
 
 // A second, structurally different machine for layout-digest mismatch.
-struct AltRoot : M::state {};
-struct AltA : M::state {};
-struct AltB : M::state {};
+struct AltRoot {};
+struct AltA {};
+struct AltB {};
 using AltStates = M::Root<Composite<AltRoot, AltA, AltB>>;
 using AltTransitions = M::Transitions<>;
 using AltFSM = M::Tcontroller<AltStates, AltTransitions>;

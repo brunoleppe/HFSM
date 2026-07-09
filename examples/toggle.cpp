@@ -10,29 +10,29 @@ enum class Events { POWER };
 struct AppCtx { bool powered = false; };
 using M = hfsm::Machine<AppCtx&, Events>;
 
-struct RootState : M::state {};
+struct RootState {};
 
-struct Off : M::state
+struct Off
 {
-    void on_enter(AppCtx& ctx) const override
+    static void on_enter(AppCtx& ctx)
     {
         ctx.powered = false;
         std::cout << "Off\n";
     }
 };
 
-struct On : M::state
+struct On
 {
-    void on_enter(AppCtx& ctx) const override
+    static void on_enter(AppCtx& ctx)
     {
         ctx.powered = true;
         std::cout << "On\n";
     }
 };
 
-struct Toggle : M::transition
+struct Toggle
 {
-    void on_action(AppCtx&) const override { std::cout << "toggle\n"; }
+    static void on_action(AppCtx&) { std::cout << "toggle\n"; }
 };
 
 using States = M::Root<hfsm::Composite<RootState, Off, On>>;

@@ -62,17 +62,17 @@ struct StrLiteral
 // --- states ---------------------------------------------------------------
 
 template <StrLiteral Name>
-struct LogState : M::state
+struct LogState
 {
-    void on_enter(RadioContext& ctx) const override { ctx.events.push_back(std::string("enter:") + Name.value); }
-    void on_exit(RadioContext& ctx) const override { ctx.events.push_back(std::string("exit:") + Name.value); }
+    static void on_enter(RadioContext& ctx) { ctx.events.push_back(std::string("enter:") + Name.value); }
+    static void on_exit(RadioContext& ctx) { ctx.events.push_back(std::string("exit:") + Name.value); }
 };
 
-struct AwaitingAck : M::state
+struct AwaitingAck
 {
-    void on_enter(RadioContext& ctx) const override { ctx.events.push_back("enter:AwaitingAck"); }
-    void on_exit(RadioContext& ctx) const override { ctx.events.push_back("exit:AwaitingAck"); }
-    void on_update(RadioContext& ctx) const override { ctx.awaitingAckTicks++; }
+    static void on_enter(RadioContext& ctx) { ctx.events.push_back("enter:AwaitingAck"); }
+    static void on_exit(RadioContext& ctx) { ctx.events.push_back("exit:AwaitingAck"); }
+    static void on_update(RadioContext& ctx) { ctx.awaitingAckTicks++; }
 };
 
 using RootState = LogState<"Root">;
@@ -94,16 +94,16 @@ using Sleep = LogState<"Sleep">;
 // --- transition templates -------------------------------------------------
 
 template <StrLiteral Label, bool Guard = true>
-struct LogT : M::transition
+struct LogT 
 {
-    bool on_guard(RadioContext&) const override { return Guard; }
-    void on_action(RadioContext& ctx) const override { ctx.events.push_back(Label.value); }
+    static bool on_guard(RadioContext&) { return Guard; }
+    static void on_action(RadioContext& ctx) { ctx.events.push_back(Label.value); }
 };
 
 template <bool ActiveFlag, StrLiteral Label>
-struct TimeoutT : M::transition
+struct TimeoutT 
 {
-    void on_action(RadioContext& ctx) const override
+    static void on_action(RadioContext& ctx)
     {
         ctx.wasActive = ActiveFlag;
         ctx.events.push_back(Label.value);
@@ -111,70 +111,70 @@ struct TimeoutT : M::transition
 };
 
 template <bool RequireActive, StrLiteral Label>
-struct WasActiveGuardT : M::transition
+struct WasActiveGuardT 
 {
-    bool on_guard(RadioContext& ctx) const override { return ctx.wasActive == RequireActive; }
-    void on_action(RadioContext& ctx) const override { ctx.events.push_back(Label.value); }
+    static bool on_guard(RadioContext& ctx) { return ctx.wasActive == RequireActive; }
+    static void on_action(RadioContext& ctx) { ctx.events.push_back(Label.value); }
 };
 
 // --- transition types with non-trivial logic ------------------------------
 
-struct LogConfigTransition : M::transition
+struct LogConfigTransition 
 {
-    void on_action(RadioContext& ctx) const override
+    static void on_action(RadioContext& ctx)
     {
         ctx.configLogCount++;
         ctx.events.push_back("action:log-config");
     }
 };
 
-struct HeartbeatTransition : M::transition
+struct HeartbeatTransition 
 {
-    void on_action(RadioContext& ctx) const override
+    static void on_action(RadioContext& ctx)
     {
         ctx.heartbeatCount++;
         ctx.events.push_back("action:heartbeat");
     }
 };
 
-struct AckReceivedTransition : M::transition
+struct AckReceivedTransition 
 {
-    void on_action(RadioContext& ctx) const override
+    static void on_action(RadioContext& ctx)
     {
         ctx.retryCount = 0;
         ctx.events.push_back("action:ack-received");
     }
 };
 
-struct AckTimeoutRetryTransition : M::transition
+struct AckTimeoutRetryTransition 
 {
-    bool on_guard(RadioContext& ctx) const override { return ctx.retryCount < RadioContext::MAX_RETRIES; }
-    void on_action(RadioContext& ctx) const override
+    static bool on_guard(RadioContext& ctx) { return ctx.retryCount < RadioContext::MAX_RETRIES; }
+    static void on_action(RadioContext& ctx)
     {
         ctx.retryCount++;
         ctx.events.push_back("action:retry");
     }
 };
 
-struct RecalibrateTransition : M::transition
+struct RecalibrateTransition 
 {
-    void on_action(RadioContext& ctx) const override
+    static void on_action(RadioContext& ctx)
     {
         ctx.recalibrateCount++;
         ctx.events.push_back("action:recalibrate");
     }
 };
 
-struct EmergencyLeafTransition : M::transition
+struct EmergencyLeafTransition 
 {
-    bool on_guard(RadioContext& ctx) const override { return ctx.highPowerDraw; }
-    void on_action(RadioContext& ctx) const override { ctx.events.push_back("action:emergency-critical"); }
+    static bool on_guard(RadioContext& ctx) { return ctx.highPowerDraw; }
+    static void on_action(RadioContext& ctx) { ctx.events.push_back("action:emergency-critical"); }
 };
 
-struct EmergencyMidTransition : M::transition
+struct EmergencyMidTransition 
 {
-    bool on_guard(RadioContext& ctx) const override { return ctx.midTransmission; }
-    void on_action(RadioContext& ctx) const override { ctx.events.push_back("action:emergency-recoverable-mid"); }
+    static  bool on_guard(RadioContext& ctx) { return ctx.midTransmission; }
+    static  void on_action(RadioContext& ctx) { ctx.events.push_back("action:emergency-recoverable-mid"); }
 };
 
 // --- events ---------------------------------------------------------------

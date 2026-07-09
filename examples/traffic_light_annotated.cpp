@@ -28,30 +28,30 @@ using Transitions = M::Transitions<
 >;
 using FSM = M::Tcontroller<States, Transitions>;
 
-struct RootState : M::state {};
-struct Green  : M::state { void on_enter(int&) const override { std::cout << "Green\n";  } };
-struct Yellow : M::state { void on_enter(int&) const override { std::cout << "Yellow\n"; } };
-struct Red    : M::state { void on_enter(int&) const override { std::cout << "Red\n";    } };
-struct AdvanceToRed : M::transition
+struct RootState {};
+struct Green  { static void on_enter(int&) { std::cout << "Green\n";  } };
+struct Yellow { static void on_enter(int&) { std::cout << "Yellow\n"; } };
+struct Red    { static void on_enter(int&) { std::cout << "Red\n";    } };
+struct AdvanceToRed
 {
     HFSM_ACTION("ActionToRed")
-    void on_action(int& ctx_) const override;
+    static void on_action(int& ctx_);
     HFSM_GUARD("ToRedGuard")
-    bool on_guard(int& ctx_) const override;
+    static bool on_guard(int& ctx_);
 };
-struct AdvanceToGreen : M::transition
+struct AdvanceToGreen
 {
     HFSM_ACTION("ActionToGreen")
-    void on_action(int& ctx_) const override;
+    static void on_action(int& ctx_);
     HFSM_GUARD("ToGreenGuard")
-    bool on_guard(int& ctx_) const override;
+    static bool on_guard(int& ctx_);
 };
-struct AdvanceToYellow : M::transition
+struct AdvanceToYellow
 {
     HFSM_ACTION("ActionToYellow")
-    void on_action(int& ctx_) const override;
+    static void on_action(int& ctx_);
     HFSM_GUARD("ToYellowGuard")
-    bool on_guard(int& ctx_) const override;
+    static bool on_guard(int& ctx_);
 };
 
 int main()

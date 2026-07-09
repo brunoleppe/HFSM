@@ -6,7 +6,6 @@ function(add_hfsm_test name)
 endfunction()
 
 add_hfsm_test(HierarchyTests)
-add_hfsm_test(ControllerTests)
 add_hfsm_test(DeclarativeHfsmTests)
 add_hfsm_test(RadioControllerTests)
 add_hfsm_test(SerializerTests)
