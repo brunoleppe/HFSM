@@ -263,21 +263,19 @@ time.
 ### State-name table — `tools/hfsm_annotations.h`
 
 `hfsm::annotations::get_names<States>()` returns a `constexpr std::array<const char*, States::Size>`
-indexed by the same state ID passed to `on_init` / `on_transition`. Each entry is the state's type
-name (via `nameof`), a NUL-terminated string with static lifetime — usable directly in the plain
-function-pointer callbacks.
+indexed by state ID. Each entry is the state's type name (via `nameof`), a NUL-terminated string with
+static lifetime. It underlies the diagram generator, and lets you map any state ID the machine reports
+— e.g. from `get_current_state()` — back to a readable name:
 
 ```cpp
 #include "tools/hfsm_annotations.h"
 
 static constexpr auto names = hfsm::annotations::get_names<States>();
-void log(int from, int to) { std::printf("%s -> %s\n", names[from], names[to]); }
-
-machine.set_on_transition(log);
+std::printf("now in %s\n", names[machine.get_current_state()]);
 ```
 
-`get_names()` is `constexpr`, so `names` can be `constexpr` — required to reference it from the
-non-capturing function pointers the hooks expect.
+For automatic per-transition tracing without wiring names yourself, use the logger
+(`tools/hfsm_logger.h`), which resolves state and transition names internally.
 
 ### Transition labels — `HFSM_ACTION` / `HFSM_GUARD`
 
@@ -372,6 +370,61 @@ Schema rules:
 
 The two export functions (`to_plantuml`, `to_yaml`) share the same edge-collection pass;
 both reflect `HFSM_ACTION` / `HFSM_GUARD` labels when present.
+
+### Logging — `tools/hfsm_logger.h`
+
+Set-and-forget tracing that never touches the core. `hfsm.h` has **no** logging hooks; instead,
+`hfsm::log::Controller` is a drop-in replacement for `M::Tcontroller` that builds its state- and
+transition-ops tables from trampolines which *log, then delegate* to exactly the function the core
+would have called. The engine runs byte-identical — it just happens to dispatch through entries
+that log first. All naming lives here (type names via `nameof`); the core stays a pure integer world.
+
+The only change to a machine is swapping the controller type and carrying a **sink** in your Context:
+
+```cpp
+#include "tools/hfsm_logger.h"
+
+// A sink is any type exposing the on_* methods you care about — implement only those.
+// It's stream-free: this example uses printf, but RTT/UART/std::ostream all work.
+struct Trace {
+    void on_enter (std::string_view s) { std::printf("-> enter  %.*s\n", (int)s.size(), s.data()); }
+    void on_exit  (std::string_view s) { std::printf("<- exit   %.*s\n", (int)s.size(), s.data()); }
+    void on_action(std::string_view s) { std::printf(" / action %.*s\n", (int)s.size(), s.data()); }
+};
+
+struct AppCtx { Trace logger; bool powered = false; };   // sink located at ctx.logger by default
+using M = hfsm::Machine<AppCtx&, Events>;
+// ... States / Transitions declared exactly as usual ...
+
+// The whole opt-in: hfsm::log::Controller instead of M::Tcontroller.
+using FSM = hfsm::log::Controller<AppCtx&, Events, States, Transitions>;
+```
+
+The sink is **duck-typed** — implement any subset of these; missing methods are detected with
+SFINAE and skipped at compile time. Each is passed the state's or transition-type's name:
+
+| Sink method | Called when |
+|---|---|
+| `on_enter(std::string_view)` | a state is entered — once per state, including every intermediate state along the LCA path and the initial-state descent |
+| `on_exit(std::string_view)` | a state is exited |
+| `on_update(std::string_view)` | the active leaf's `on_update` runs (every tick) |
+| `on_guard(std::string_view, bool)` | a transition guard is evaluated; second arg is the result |
+| `on_action(std::string_view)` | a transition or internal action runs |
+
+Notes and boundaries:
+- **Where the sink lives.** By default at `ctx.logger`. Point it elsewhere by specializing
+  `hfsm::log::sink_access<YourCtx>` — to a differently-named member, a pointer/reference deref, a
+  reference to a virtual base (duck-typing is a superset of virtual dispatch), or a `static`
+  instance for a global sink. Carrying it in the Context gives each machine its own sink with its
+  own state, reachable from the single `Context&` the engine threads through every callback.
+- **No-op default.** `hfsm::log::EmptyLogger` is a sink with empty `on_*` methods, handy as a
+  placeholder or a compile-time off switch.
+- **Not observable:** an event that matches no transition in the active path produces no callbacks
+  (no user code runs, so there is nothing to wrap) — you see the `on_event` submission, then silence.
+- **Guard noise:** guards are evaluated while scanning automatic transitions on every tick, so a
+  chatty `on_guard` fires frequently; gate it in your sink if needed.
+- **Cost when unused:** zero — the core carries no logging machinery. Use `M::Tcontroller` for a
+  machine with no logging overhead, `hfsm::log::Controller` for one with it.
 
 ---
 
@@ -515,8 +568,6 @@ no C++17 equivalent.
 | `Tcontroller::is_active_s<T>()` | `true` if state type `T` is currently active (includes ancestors) |
 | `Tcontroller::is_current_s<T>()` | `true` if `T` is the active leaf state |
 | `Tcontroller::get_current_state()` | Returns the active leaf state's integer ID |
-| `Tcontroller::set_on_init(fn)` | Optional hook called once on the initial state before the first `update()` entry cascade; signature `void(int state)` |
-| `Tcontroller::set_on_transition(fn)` | Optional hook called on every fired transition; signature `void(int from, int to)` |
 | `Tcontroller::save(sink)` | Hands the snapshot to `sink(int current, const int* history, std::size_t count)`; you persist it |
 | `Tcontroller::restore(current, history, count)` | Restore position only (no callbacks); `false` if out of range / wrong count |
 | `Tcontroller::restore_cascade(current, history, count)` | Restore and replay `on_enter`, root → leaf; `false` if invalid |
@@ -526,6 +577,9 @@ no C++17 equivalent.
 | `hfsm::diagram::to_plantuml<States, Transitions>([title])` | Generate a PlantUML state-diagram string (`tools/hfsm_generator.h`) |
 | `hfsm::diagram::to_yaml<States, Transitions>([name])` | Generate a YAML machine description for external diagram tools (`tools/hfsm_generator.h`) |
 | `hfsm::structure::validate<FSM>()` | Compile-time structural checks: duplicate triggers, auto self-loops (`tools/hfsm_structure.h`) |
+| `hfsm::log::Controller<Context, EventType, States, Transitions>` | Drop-in `Tcontroller` that logs every enter/exit/update/guard/action to a Context-carried sink (`tools/hfsm_logger.h`) |
+| `hfsm::log::sink_access<Ctx>` | Customization point for locating the sink; defaults to `ctx.logger` (`tools/hfsm_logger.h`) |
+| `hfsm::log::EmptyLogger` | No-op sink with empty `on_*` methods (`tools/hfsm_logger.h`) |
 
 ---
 
