@@ -4,7 +4,7 @@
 //  |  _  ||  _|   ___) || |  | |
 //  |_| |_||_|    |____/ |_|  |_|
 //
-//  HFSM — PlantUML diagram generator (dev-time tooling).
+//  HFSM — PlantUML diagram generator.
 //  https://github.com/brunoleppe/HFSM
 //
 //  SPDX-License-Identifier: MIT
@@ -51,7 +51,7 @@
 
 #include "third_party/magic_enum/magic_enum.hpp"
 
-namespace hfsm::diagram
+namespace hfsm::generator
 {
     namespace detail
     {

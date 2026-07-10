@@ -1,4 +1,4 @@
-foreach(name toggle traffic_light device_power traffic_light_annotated)
+foreach(name toggle traffic_light device_power traffic_light_annotated logged_toggle)
     add_executable(example_${name} ${name}.cpp)
     target_link_libraries(example_${name} PRIVATE hfsm)
     set_target_properties(example_${name} PROPERTIES CXX_STANDARD 17)

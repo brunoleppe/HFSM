@@ -377,8 +377,6 @@ namespace hfsm
         {
             if (!initialized)
             {
-                if (onInit)
-                    onInit(h.currentState);
                 stateTable[h.currentState].enter(ctx_ptr);
                 h.enter(h.currentState);
                 enter_path(h.initial_path_compute(h.currentState));
@@ -394,8 +392,6 @@ namespace hfsm
             }
         }
 
-        void set_on_init(void (*onInit_)(int state)) { onInit = onInit_; }
-        void set_on_transition(void (*onTransition_)(int from, int to)) { onTransition = onTransition_; }
         int get_current_state() const { return h.currentState; }
         bool is_active(const int state) const { return h.is_active(state); }
 
@@ -514,8 +510,6 @@ namespace hfsm
         void fire(const base_auto_row& r)
         {
             const int next = r.to;
-            if (onTransition)
-                onTransition(h.currentState, next);
             const int lca = h.transition_lca(next);
             const int exitPathLen = h.exit_path_compute(h.currentState, lca);
             for (int i = 0; i < exitPathLen; i++)
@@ -527,10 +521,6 @@ namespace hfsm
         }
 
         hierarchy h;
-
-        // Optional debug/test hooks - plain function pointers, no string/name knowledge here.
-        void (*onInit)(int state) = nullptr;
-        void (*onTransition)(int from, int to) = nullptr;
 
         const span<const state_ops> stateTable;
         const span<const base_row> transitionTable;

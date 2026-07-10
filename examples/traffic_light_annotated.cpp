@@ -56,6 +56,6 @@ struct AdvanceToYellow
 
 int main()
 {
-    std::cout << hfsm::diagram::to_plantuml<States, Transitions>();
+    std::cout << hfsm::generator::to_plantuml<States, Transitions>();
     return 0;
 }
