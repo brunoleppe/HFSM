@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #if __cplusplus >= 202002L
 #include <span>
 #endif
@@ -118,6 +119,24 @@ namespace hfsm
         {
             for (int& entry : historyTable)
                 entry = INVALID;
+        }
+
+
+        hierarchy(const hierarchy& other, span<int> newHistoryTable, span<int> newPath) noexcept :
+            parentTable(other.parentTable), initialStateTable(other.initialStateTable),
+            historyTable(newHistoryTable), path(newPath), currentState(other.currentState)
+        {
+        }
+
+        hierarchy& operator=(const hierarchy& other)
+        {
+            if (this == &other)
+                return *this;
+            assert(historyTable.size() == other.historyTable.size());
+            currentState = other.currentState;
+            for (std::size_t i = 0; i < historyTable.size(); ++i)
+                historyTable[i] = other.historyTable[i];
+            return *this;
         }
 
         int lca_compute(int a, int b) const
@@ -350,9 +369,6 @@ namespace hfsm
             }
         };
 
-        base_controller(const base_controller&) = delete;
-        base_controller& operator=(const base_controller&) = delete;
-
         base_controller(span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
                    span<int> path, span<const state_ops> stateTable, span<const base_row> transitionTable,
                    span<const base_auto_row> autoTransitionTable, span<const transition_ops> transitionOpsTable) :
@@ -361,6 +377,39 @@ namespace hfsm
             transitionOpsTable(transitionOpsTable)
         {
         }
+
+    protected:
+
+        base_controller(const base_controller& other, span<int> newHistoryTable, span<int> newPath, void* newCtxPtr) :
+            h(other.h, newHistoryTable, newPath), stateTable(other.stateTable), transitionTable(other.transitionTable),
+            autoTransitionTable(other.autoTransitionTable), transitionOpsTable(other.transitionOpsTable),
+            pendingEvent(other.pendingEvent), hasPendingEvent(other.hasPendingEvent), initialized(other.initialized)
+        {
+            ctx_ptr = newCtxPtr;
+        }
+
+        base_controller(base_controller&& other, span<int> newHistoryTable, span<int> newPath, void* newCtxPtr) noexcept :
+            h(other.h, newHistoryTable, newPath), stateTable(other.stateTable), transitionTable(other.transitionTable),
+            autoTransitionTable(other.autoTransitionTable), transitionOpsTable(other.transitionOpsTable),
+            pendingEvent(other.pendingEvent), hasPendingEvent(other.hasPendingEvent), initialized(other.initialized)
+        {
+            ctx_ptr = newCtxPtr;
+        }
+
+        base_controller& operator=(const base_controller& other)
+        {
+            if (this == &other)
+                return *this;
+            h = other.h;
+            pendingEvent = other.pendingEvent;
+            hasPendingEvent = other.hasPendingEvent;
+            initialized = other.initialized;
+            return *this;
+        }
+
+        base_controller& operator=(base_controller&& other) noexcept { return *this = other; }
+
+    public:
 
         // Returns false if the pending slot is occupied; caller retains the event and retries.
         bool on_event(int eventId)
@@ -691,6 +740,39 @@ namespace hfsm
         {
             // ctx member is now initialized; safe to take its stable address.
             this->ctx_ptr = &this->ctx;
+        }
+
+    protected:
+
+        controller(const controller& other, span<int> newHistoryTable, span<int> newPath) :
+            base_controller(other, newHistoryTable, newPath, nullptr), ctx(other.ctx)
+        {
+            this->ctx_ptr = &this->ctx;
+        }
+
+        controller(controller&& other, span<int> newHistoryTable, span<int> newPath) noexcept :
+            base_controller(std::move(other), newHistoryTable, newPath, nullptr), ctx(std::move(other.ctx))
+        {
+            this->ctx_ptr = &this->ctx;
+        }
+
+    public:
+        controller& operator=(const controller& other)
+        {
+            if (this == &other)
+                return *this;
+            ctx = other.ctx;
+            base_controller::operator=(other);
+            return *this;
+        }
+
+        controller& operator=(controller&& other) noexcept
+        {
+            if (this == &other)
+                return *this;
+            ctx = std::move(other.ctx);
+            base_controller::operator=(std::move(other));
+            return *this;
         }
 
     private:
@@ -1175,6 +1257,35 @@ namespace hfsm
                 controller<Context_, EventType>(ctx, parentTable, initialStateTable, historyTable, path, stateOpsTable,
                                                eventRows, autoRows, transitionOpsTable)
             {
+            }
+
+
+            Tcontroller(const Tcontroller& other) :
+                controller<Context_, EventType>(other, span<int>(historyTable), span<int>(path)),
+                historyTable(other.historyTable)
+            {
+            }
+
+            Tcontroller(Tcontroller&& other) noexcept :
+                controller<Context_, EventType>(std::move(other), span<int>(historyTable), span<int>(path)),
+                historyTable(std::move(other.historyTable))
+            {
+            }
+
+            Tcontroller& operator=(const Tcontroller& other)
+            {
+                if (this == &other)
+                    return *this;
+                controller<Context_, EventType>::operator=(other);
+                return *this;
+            }
+
+            Tcontroller& operator=(Tcontroller&& other) noexcept
+            {
+                if (this == &other)
+                    return *this;
+                controller<Context_, EventType>::operator=(std::move(other));
+                return *this;
             }
 
             template <typename T>
