@@ -10,7 +10,8 @@ order must be deterministic per clock tick.
 
 ## Overview
 
-- **Hierarchical**: states nest inside composite states; events bubble up the parent chain.
+- **Hierarchical**: states nest inside composite states; events bubble up the parent chain, and
+  `on_update` ticks down it — every active state runs, outermost-in.
 - **Header-only**: include hfsm.h in your project, no external dependencies needed.
 - **No heap, no exceptions**: all tables are `constexpr`; storage lives in the machine object.
 - **Tick-based**: update() drives execution — each call runs auto-transitions, then on_update, then the queued event, in that order. Dispatch never re-enters the engine.
@@ -171,11 +172,27 @@ on_event(EVT_X) → check leaf → check leaf's parent → ... → check root �
 ```
 update()
   1. evaluate auto-transitions (loop until none fires)
-  2. call on_update on the active leaf state
+  2. call on_update on every active state, outermost-in (root ancestor -> active leaf)
   3. dispatch queued event (if any)
 ```
 
 The first `update()` performs the initial entry cascade. There is no separate `initialize()`.
+
+**The whole active chain ticks.** `on_update` is not leaf-only. If `A` is a composite whose current
+child `B` is a composite with current leaf `C`, one `update()` call runs:
+
+```
+A::on_update -> B::on_update -> C::on_update
+```
+
+Outermost-in, the same order `on_enter` uses when entering that chain. This is what makes
+`on_update` on a composite worth having: a parent runs the per-tick behaviour shared by all of its
+children (integrating physics for every `Grounded` substate, feeding a watchdog for every substate
+of `Connected`) while the leaf handles what is specific to it. States without an `on_update` are a
+no-op in the walk, so a deep chain of callback-less ancestors costs a table lookup each and nothing
+more. The chain is computed once, before any callback runs, from the leaf active at the start of
+step 2 — a state cannot change the set of states ticked in the same tick, because `on_update` can
+only queue an event (dispatched in step 3), never transition inline.
 
 **One event per tick.** The engine holds a single pending-event slot. `on_event(id)` fills it and
 returns `true`; if the slot is already occupied it returns `false` and the event is not stored —
@@ -407,7 +424,7 @@ SFINAE and skipped at compile time. Each is passed the state's or transition-typ
 |---|---|
 | `on_enter(std::string_view)` | a state is entered — once per state, including every intermediate state along the LCA path and the initial-state descent |
 | `on_exit(std::string_view)` | a state is exited |
-| `on_update(std::string_view)` | the active leaf's `on_update` runs (every tick) |
+| `on_update(std::string_view)` | a state's `on_update` runs — once per active state per tick, root ancestor first |
 | `on_guard(std::string_view, bool)` | a transition guard is evaluated; second arg is the result |
 | `on_action(std::string_view)` | a transition or internal action runs |
 
@@ -486,6 +503,12 @@ does with it — retry next tick, push to an external queue, or drop — is appl
 The tick model also eliminates re-entrant dispatch entirely. Execution order per `update()` is
 fixed: auto-transitions → `on_update` → pending event. There is no `dispatching` guard; the
 engine is never called from inside a callback.
+
+This is also what makes ticking the full active chain safe and cheap. The walk reuses the same
+scratch path buffer the transition machinery uses (sized at compile time to the machine's maximum
+depth, so no allocation), and because no callback can re-enter the engine, nothing can clobber
+that buffer mid-walk. Cost per tick is O(depth) rather than O(1) — depth being the nesting depth
+of the machine, typically a handful of levels.
 
 ### Context by reference
 

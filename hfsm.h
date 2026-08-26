@@ -422,6 +422,7 @@ namespace hfsm
         }
 
         // Clock tick: initializes on the first call, then: auto-transitions → on_update → pending event.
+        // on_update runs on every active state, outermost-in: root ancestor first, active leaf last.
         void update()
         {
             if (!initialized)
@@ -432,7 +433,7 @@ namespace hfsm
                 initialized = true;
             }
             process_automatic();
-            stateTable[h.currentState].update(ctx_ptr);
+            update_active_chain();
             if (hasPendingEvent)
             {
                 int ev = pendingEvent;
@@ -495,6 +496,16 @@ namespace hfsm
             if (cascade)
                 replay_enter_path();
             return true;
+        }
+
+        // Ticks the whole active chain outermost-in (root ancestor → active leaf), so a composite
+        // can run per-tick behaviour shared by its children. Safe to reuse h.path here: on_update
+        // can only queue an event, never re-enter the engine, so nothing clobbers the buffer mid-walk.
+        void update_active_chain()
+        {
+            const int n = h.entry_path_compute(h.currentState, hierarchy::TOP_MOST_PARENT);
+            for (int i = 0; i < n; ++i)
+                stateTable[h.path[i]].update(ctx_ptr);
         }
 
         void enter_path(int n)

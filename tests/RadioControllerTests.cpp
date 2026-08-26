@@ -33,6 +33,7 @@ struct RadioContext
     static constexpr int MAX_RETRIES = 2;
 
     std::vector<std::string> events;
+    std::vector<std::string> ticks; // on_update order, one entry per active state per tick
     int retryCount = 0;
     bool wasActive = false;
     bool highPowerDraw = false;
@@ -66,13 +67,18 @@ struct LogState
 {
     static void on_enter(RadioContext& ctx) { ctx.events.push_back(std::string("enter:") + Name.value); }
     static void on_exit(RadioContext& ctx) { ctx.events.push_back(std::string("exit:") + Name.value); }
+    static void on_update(RadioContext& ctx) { ctx.ticks.push_back(Name.value); }
 };
 
 struct AwaitingAck
 {
     static void on_enter(RadioContext& ctx) { ctx.events.push_back("enter:AwaitingAck"); }
     static void on_exit(RadioContext& ctx) { ctx.events.push_back("exit:AwaitingAck"); }
-    static void on_update(RadioContext& ctx) { ctx.awaitingAckTicks++; }
+    static void on_update(RadioContext& ctx)
+    {
+        ctx.ticks.push_back("AwaitingAck");
+        ctx.awaitingAckTicks++;
+    }
 };
 
 using RootState = LogState<"Root">;
@@ -250,6 +256,7 @@ protected:
         machine.on_event(EVT_SENT);
         machine.update();
         ctx.events.clear();
+        ctx.ticks.clear();
     }
 };
 
@@ -564,11 +571,39 @@ TEST_F(RadioControllerTest, Update_IncrementsAwaitingAckTicksOnly_NotOtherStates
     machine.update();
     machine.update();
     machine.update();
-    EXPECT_EQ(ctx.awaitingAckTicks, 0); // Idle's on_update is the default no-op
+    EXPECT_EQ(ctx.awaitingAckTicks, 0); // only AwaitingAck touches this counter
 
     driveToAwaitingAck();
     machine.update();
     machine.update();
     machine.update();
     EXPECT_EQ(ctx.awaitingAckTicks, 3);
+}
+
+TEST_F(RadioControllerTest, Update_TicksWholeActiveChain_OutermostIn)
+{
+    driveToAwaitingAck();
+
+    machine.update();
+    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Active", "Transmitting", "AwaitingAck"}));
+}
+
+TEST_F(RadioControllerTest, Update_TicksRootAndLeaf_WhenLeafIsRootChild)
+{
+    machine.update(); // Root -> Idle
+    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Idle"}));
+}
+
+TEST_F(RadioControllerTest, Update_ChainFollowsTransition_OnNextTick)
+{
+    driveToAwaitingAck();
+
+    machine.on_event(EVT_ACK_RECEIVED); // AwaitingAck -> Listening, exits Transmitting
+    machine.update();
+    // the transition is dispatched after this tick's on_update, so the chain is still the old one
+    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Active", "Transmitting", "AwaitingAck"}));
+
+    ctx.ticks.clear();
+    machine.update();
+    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Active", "Listening"}));
 }
