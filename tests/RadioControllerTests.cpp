@@ -574,10 +574,14 @@ TEST_F(RadioControllerTest, Update_IncrementsAwaitingAckTicksOnly_NotOtherStates
     EXPECT_EQ(ctx.awaitingAckTicks, 0); // only AwaitingAck touches this counter
 
     driveToAwaitingAck();
+    // driveToAwaitingAck's last update() dispatched EVT_SENT and then ticked the new chain,
+    // so AwaitingAck has already been ticked once.
+    EXPECT_EQ(ctx.awaitingAckTicks, 1);
+
     machine.update();
     machine.update();
     machine.update();
-    EXPECT_EQ(ctx.awaitingAckTicks, 3);
+    EXPECT_EQ(ctx.awaitingAckTicks, 4);
 }
 
 TEST_F(RadioControllerTest, Update_TicksWholeActiveChain_OutermostIn)
@@ -594,14 +598,15 @@ TEST_F(RadioControllerTest, Update_TicksRootAndLeaf_WhenLeafIsRootChild)
     EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Idle"}));
 }
 
-TEST_F(RadioControllerTest, Update_ChainFollowsTransition_OnNextTick)
+TEST_F(RadioControllerTest, Update_ChainFollowsTransition_OnSameTick)
 {
     driveToAwaitingAck();
 
     machine.on_event(EVT_ACK_RECEIVED); // AwaitingAck -> Listening, exits Transmitting
     machine.update();
-    // the transition is dispatched after this tick's on_update, so the chain is still the old one
-    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Active", "Transmitting", "AwaitingAck"}));
+    // the queued event is dispatched before this tick's on_update, so the chain that ticks
+    // is the one the transition just entered
+    EXPECT_EQ(ctx.ticks, (std::vector<std::string>{"Root", "Active", "Listening"}));
 
     ctx.ticks.clear();
     machine.update();

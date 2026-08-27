@@ -179,12 +179,18 @@ on_event(EVT_X) → check leaf → check leaf's parent → ... → check root �
 
 ```
 update()
-  1. evaluate auto-transitions (loop until none fires)
-  2. call on_update on every active state, outermost-in (root ancestor -> active leaf)
-  3. dispatch queued event (if any)
+  1. dispatch queued event (if any)
+  2. evaluate auto-transitions (loop until none fires)
+  3. call on_update on every active state, outermost-in (root ancestor -> active leaf)
 ```
 
 The first `update()` performs the initial entry cascade. There is no separate `initialize()`.
+
+**Transitions resolve before the tick they land in.** Because dispatch is step 1, the `update()`
+that follows an `on_event()` exits the old state, runs the action, enters the new one, and then
+ticks the chain the transition just entered — the state being left does not get a farewell
+`on_update`. An event queued from inside an `on_update` is dispatched at the top of the *next*
+`update()`.
 
 **The whole active chain ticks.** `on_update` is not leaf-only. If `A` is a composite whose current
 child `B` is a composite with current leaf `C`, one `update()` call runs:
@@ -199,8 +205,8 @@ children (integrating physics for every `Grounded` substate, feeding a watchdog 
 of `Connected`) while the leaf handles what is specific to it. States without an `on_update` are a
 no-op in the walk, so a deep chain of callback-less ancestors costs a table lookup each and nothing
 more. The chain is computed once, before any callback runs, from the leaf active at the start of
-step 2 — a state cannot change the set of states ticked in the same tick, because `on_update` can
-only queue an event (dispatched in step 3), never transition inline.
+step 3 — a state cannot change the set of states ticked in the same tick, because `on_update` can
+only queue an event (dispatched at the top of the next tick), never transition inline.
 
 **One event per tick.** The engine holds a single pending-event slot. `on_event(id)` fills it and
 returns `true`; if the slot is already occupied it returns `false` and the event is not stored —
@@ -509,7 +515,7 @@ backpressure. The `false` return from `on_event()` is the backpressure signal; w
 does with it — retry next tick, push to an external queue, or drop — is application logic.
 
 The tick model also eliminates re-entrant dispatch entirely. Execution order per `update()` is
-fixed: auto-transitions → `on_update` → pending event. There is no `dispatching` guard; the
+fixed: pending event → auto-transitions → `on_update`. There is no `dispatching` guard; the
 engine is never called from inside a callback.
 
 This is also what makes ticking the full active chain safe and cheap. The walk reuses the same

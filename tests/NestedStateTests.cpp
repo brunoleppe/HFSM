@@ -50,7 +50,12 @@ namespace
             static void on_update(DeviceForwardDeclared& d) { d.entries.emplace_back("Off/update"); }
 
         };
-        struct On { static void on_enter(DeviceForwardDeclared& d) { d.entries.emplace_back("On"); } };
+        struct On
+        {
+            static void on_enter(DeviceForwardDeclared& d) { d.entries.emplace_back("On"); }
+            static void on_update(DeviceForwardDeclared& d) { d.entries.emplace_back("On/update"); }
+
+        };
         struct Act { static void on_action(DeviceForwardDeclared& d) { d.entries.emplace_back("act"); } };
     };
 
@@ -92,7 +97,7 @@ TEST(NestedStates, ForwardDeclaredNestedStatesRunTheirHandlers)
     d.tick();
     d.go();
     d.tick();
-    EXPECT_EQ(d.log(), (std::vector<std::string>{"Off", "Off/update","Off/update","act", "On"}));
+    EXPECT_EQ(d.log(), (std::vector<std::string>{"Off", "Off/update","act", "On", "On/update"}));
 }
 
 TEST(NestedStates, InlineNestedStatesRunTheirHandlers)

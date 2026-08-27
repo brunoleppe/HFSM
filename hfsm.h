@@ -421,7 +421,9 @@ namespace hfsm
             return true;
         }
 
-        // Clock tick: initializes on the first call, then: auto-transitions → on_update → pending event.
+        // Clock tick: initializes on the first call, then: pending event → auto-transitions → on_update.
+        // Dispatching first means the tick that follows on_event() already runs in the state the
+        // transition entered, rather than ticking the state being left.
         // on_update runs on every active state, outermost-in: root ancestor first, active leaf last.
         void update()
         {
@@ -432,14 +434,16 @@ namespace hfsm
                 enter_path(h.initial_path_compute(h.currentState));
                 initialized = true;
             }
-            process_automatic();
-            update_active_chain();
+
             if (hasPendingEvent)
             {
                 int ev = pendingEvent;
                 hasPendingEvent = false;
                 dispatch_event(ev);
             }
+
+            process_automatic();
+            update_active_chain();
         }
 
         int get_current_state() const { return h.currentState; }
