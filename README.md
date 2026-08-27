@@ -116,6 +116,14 @@ A state is just a tag type — it derives from nothing. Supply any subset of the
 wrong signature (not `static`, wrong parameter type) is a hard compile error, so typos don't
 silently fall back to the no-op.
 
+State types must be **complete** where the machine's tables are built — a forward declaration is
+not enough, since the library detects callbacks by probing the type. Declaring the machine as a
+member of the class that also declares its states is fully supported (including states
+forward-declared above the member and defined further down in the class body); the callback tables
+are instantiated lazily, at the point the controller's constructor is instantiated, by which time
+the enclosing class is complete. A state type that is *never* defined in the translation unit is a
+compile error, not a silent no-op.
+
 ### Events and typed event IDs
 
 The event type is the second template parameter: `Machine<Context, EventType = int>`. Any integral-like
@@ -538,8 +546,12 @@ This has three consequences the previous virtual-based design did not:
 ### `constexpr` tables
 
 `parentTable`, `initialStateTable`, `stateOpsTable`, `transitionOpsTable`, `eventRows`, and
-`autoRows` are all `static constexpr` members of `Tcontroller`. They are evaluated entirely at
-compile time; the generated machine object carries only mutable runtime state (current state,
+`autoRows` are all resolved at compile time. `parentTable`, `initialStateTable`, `eventRows`, and
+`autoRows` are plain `static constexpr` members of `Tcontroller`; the two that probe user callbacks
+live in their own holder templates, reached as `stateOpsStorage::value` and
+`transitionOpsStorage::value`. A holder is instantiated the first time `::value` is named — in the
+controller's constructor — rather than when `Tcontroller` is completed, which is what lets a machine
+live inside the class that declares its states. Everything is evaluated at compile time; the generated machine object carries only mutable runtime state (current state,
 history table, pending event). A `static_assert` fires if a state tag appears twice, a referenced
 tag isn't in the tree, or the number of states overflows `int`.
 

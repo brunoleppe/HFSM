@@ -592,6 +592,37 @@ namespace hfsm
         bool initialized = false;
     };
 
+    namespace detail
+    {
+        template <typename T, typename = void>
+        struct is_complete : std::false_type {};
+        template <typename T>
+        struct is_complete<T, std::void_t<decltype(sizeof(T))>> : std::true_type {};
+
+        template <typename T>
+        inline constexpr bool is_complete_v = is_complete<T>::value;
+
+        struct any_arg
+        {
+            template <typename U>
+            operator U&() const;
+            template <typename U>
+            operator U&&() const;
+        };
+
+        template <typename StateTable>
+        struct state_ops_storage
+        {
+            static constexpr auto value = StateTable::state_ops_table();
+        };
+
+        template <typename TransitionTable>
+        struct transition_ops_storage
+        {
+            static constexpr auto value = TransitionTable::transition_ops_table();
+        };
+    } // namespace detail
+
     template <typename Context, typename EventType = int>
     struct controller : base_controller
     {
@@ -648,6 +679,42 @@ namespace hfsm
         template <typename T>
         struct has_action_any<T, std::void_t<decltype(&T::on_action)>> : std::true_type {};
 
+        template <typename T, typename = void>
+        struct has_enter_loose : std::false_type {};
+        template <typename T>
+        struct has_enter_loose<T, std::void_t<decltype(T::on_enter(detail::any_arg{}))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_exit_loose : std::false_type {};
+        template <typename T>
+        struct has_exit_loose<T, std::void_t<decltype(T::on_exit(detail::any_arg{}))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_update_loose : std::false_type {};
+        template <typename T>
+        struct has_update_loose<T, std::void_t<decltype(T::on_update(detail::any_arg{}))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_guard_loose : std::false_type {};
+        template <typename T>
+        struct has_guard_loose<T, std::void_t<decltype(T::on_guard(detail::any_arg{}))>> : std::true_type {};
+
+        template <typename T, typename = void>
+        struct has_action_loose : std::false_type {};
+        template <typename T>
+        struct has_action_loose<T, std::void_t<decltype(T::on_action(detail::any_arg{}))>> : std::true_type {};
+
+        template <typename T>
+        static constexpr bool declares_enter = has_enter_any<T>::value || has_enter_loose<T>::value;
+        template <typename T>
+        static constexpr bool declares_exit = has_exit_any<T>::value || has_exit_loose<T>::value;
+        template <typename T>
+        static constexpr bool declares_update = has_update_any<T>::value || has_update_loose<T>::value;
+        template <typename T>
+        static constexpr bool declares_guard = has_guard_any<T>::value || has_guard_loose<T>::value;
+        template <typename T>
+        static constexpr bool declares_action = has_action_any<T>::value || has_action_loose<T>::value;
+
         template <typename T>
         static void call_enter(void* ctx_) { T::on_enter(*static_cast<raw_ctx*>(ctx_)); }
 
@@ -669,7 +736,7 @@ namespace hfsm
             if constexpr (has_enter<T>::value) return &call_enter<T>;
             else
             {
-                static_assert(!has_enter_any<T>::value,
+                static_assert(!declares_enter<T>,
                     "T::on_enter exists but doesn't match the required signature "
                     "static void on_enter(Context) ");
                 return &noop_void;
@@ -682,7 +749,7 @@ namespace hfsm
             if constexpr (has_exit<T>::value) return &call_exit<T>;
             else
             {
-                static_assert(!has_exit_any<T>::value,
+                static_assert(!declares_exit<T>,
                     "T::on_exit exists but doesn't match the required signature "
                     "static void on_exit(Context) ");
                 return &noop_void;
@@ -695,7 +762,7 @@ namespace hfsm
             if constexpr (has_update<T>::value) return &call_update<T>;
             else
             {
-                static_assert(!has_update_any<T>::value,
+                static_assert(!declares_update<T>,
                     "T::on_update exists but doesn't match the required signature "
                     "static void on_update(Context) ");
                 return &noop_void;
@@ -708,7 +775,7 @@ namespace hfsm
             if constexpr (has_guard<T>::value) return &call_guard<T>;
             else
             {
-                static_assert(!has_guard_any<T>::value,
+                static_assert(!declares_guard<T>,
                     "T::on_guard exists but doesn't match the required signature "
                     "static bool on_guard(Context) ");
                 return &noop_true;
@@ -721,7 +788,7 @@ namespace hfsm
             if constexpr (has_action<T>::value) return &call_action<T>;
             else
             {
-                static_assert(!has_action_any<T>::value,
+                static_assert(!declares_action<T>,
                     "T::on_action exists but doesn't match the required signature "
                     "static void on_action(Context) ");
                 return &noop_void;
@@ -731,12 +798,21 @@ namespace hfsm
         template <typename T>
         static constexpr state_ops make_state_ops()
         {
+            static_assert(detail::is_complete_v<T>,
+                "hfsm: this state type is incomplete where the machine's tables are built, so its "
+                "on_enter/on_exit/on_update cannot be seen and would silently become no-ops. "
+                "Define the state before the machine type is used (a forward declaration is not enough).");
             return state_ops{enter_fn<T>(), exit_fn<T>(), update_fn<T>()};
         }
 
         template <typename T>
         static constexpr transition_ops make_transition_ops()
         {
+            static_assert(detail::is_complete_v<T>,
+                "hfsm: this transition type is incomplete where the machine's tables are built, so its "
+                "on_guard/on_action cannot be seen and would silently become no-ops. "
+                "Define the transition type before the machine type is used "
+                "(a forward declaration is not enough).");
             return transition_ops{action_fn_for<T>(), guard_fn_for<T>()};
         }
 
@@ -1247,10 +1323,10 @@ namespace hfsm
         protected:
             static constexpr auto parentTable = StateTable::parentTable();
             static constexpr auto initialStateTable = StateTable::initialStateTable();
-            static constexpr auto stateOpsTable = StateTable::state_ops_table();
+            using stateOpsStorage = detail::state_ops_storage<StateTable>;
             static constexpr auto eventRows = TransitionTable::template event_rows<typename StateTable::Tags>();
             static constexpr auto autoRows = TransitionTable::template auto_rows<typename StateTable::Tags>();
-            static constexpr auto transitionOpsTable = TransitionTable::transition_ops_table();
+            using transitionOpsStorage = detail::transition_ops_storage<TransitionTable>;
 
             static constexpr auto make_history_table() noexcept
             {
@@ -1265,8 +1341,9 @@ namespace hfsm
 
         public:
             explicit Tcontroller(Context_ ctx) :
-                controller<Context_, EventType>(ctx, parentTable, initialStateTable, historyTable, path, stateOpsTable,
-                                               eventRows, autoRows, transitionOpsTable)
+                controller<Context_, EventType>(ctx, parentTable, initialStateTable, historyTable, path,
+                                               stateOpsStorage::value, eventRows, autoRows,
+                                               transitionOpsStorage::value)
             {
             }
 
