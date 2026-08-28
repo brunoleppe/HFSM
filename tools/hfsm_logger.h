@@ -176,6 +176,17 @@ namespace hfsm::log
             (Ctrl::template exit_fn<Tag>())(c);
         }
 
+#if defined(HFSM_USE_DELTA_TIME)
+        template <typename Ctx, typename Ctrl, typename Tag>
+        void logged_update(void* c, delta_t delta)
+        {
+            if constexpr (auto& s = sink_of<Ctx>(c); has_update<std::remove_reference_t<decltype(s)>>::value)
+            {
+                s.on_update(type_name<Tag>());
+            }
+            (Ctrl::template update_fn<Tag>())(c, delta);
+        }
+#else
         template <typename Ctx, typename Ctrl, typename Tag>
         void logged_update(void* c)
         {
@@ -185,6 +196,7 @@ namespace hfsm::log
             }
             (Ctrl::template update_fn<Tag>())(c);
         }
+#endif
 
         template <typename Ctx, typename Ctrl, typename TT>
         bool logged_guard(void* c)

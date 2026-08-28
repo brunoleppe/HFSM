@@ -46,8 +46,23 @@
 #include <span>
 #endif
 
+// HFSM_USE_DELTA_TIME: opt-in to a delta-time parameter on update()/on_update().
+// HFSM_DELTA_TIME_PRECISION: the delta_t type when HFSM_USE_DELTA_TIME is set (default double);
+// define it to `float` before including this header if that's what your engine hands you.
+// Header-only ODR note: every translation unit that includes hfsm.h must agree on this macro
+// (and its precision) — a mismatch changes state_ops/controller layout and is a silent ODR violation.
+#if defined(HFSM_USE_DELTA_TIME)
+#ifndef HFSM_DELTA_TIME_PRECISION
+#define HFSM_DELTA_TIME_PRECISION double
+#endif
+#endif
+
 namespace hfsm
 {
+#if defined(HFSM_USE_DELTA_TIME)
+    using delta_t = HFSM_DELTA_TIME_PRECISION;
+#endif
+
 #if __cplusplus < 202002L
     template <typename T>
     struct span
@@ -306,12 +321,17 @@ namespace hfsm
         using state_fn = void (*)(void* ctx_);
         using guard_fn = bool (*)(void* ctx_);
         using action_fn = void (*)(void* ctx_);
+#if defined(HFSM_USE_DELTA_TIME)
+        using update_fn_t = void (*)(void* ctx_, delta_t delta);
+#else
+        using update_fn_t = state_fn;
+#endif
 
         struct state_ops
         {
             state_fn enter = nullptr;
             state_fn exit = nullptr;
-            state_fn update = nullptr;
+            update_fn_t update = nullptr;
         };
 
         struct transition_ops
@@ -322,6 +342,9 @@ namespace hfsm
 
         static void noop_void(void*) {}
         static bool noop_true(void*) { return true; }
+#if defined(HFSM_USE_DELTA_TIME)
+        static void noop_update(void*, delta_t) {}
+#endif
 
         struct base_auto_row
         {
@@ -425,7 +448,11 @@ namespace hfsm
         // Dispatching first means the tick that follows on_event() already runs in the state the
         // transition entered, rather than ticking the state being left.
         // on_update runs on every active state, outermost-in: root ancestor first, active leaf last.
+#if defined(HFSM_USE_DELTA_TIME)
+        void update(delta_t delta)
+#else
         void update()
+#endif
         {
             if (!initialized)
             {
@@ -443,7 +470,11 @@ namespace hfsm
             }
 
             process_automatic();
+#if defined(HFSM_USE_DELTA_TIME)
+            update_active_chain(delta);
+#else
             update_active_chain();
+#endif
         }
 
         int get_current_state() const { return h.currentState; }
@@ -505,12 +536,21 @@ namespace hfsm
         // Ticks the whole active chain outermost-in (root ancestor → active leaf), so a composite
         // can run per-tick behaviour shared by its children. Safe to reuse h.path here: on_update
         // can only queue an event, never re-enter the engine, so nothing clobbers the buffer mid-walk.
+#if defined(HFSM_USE_DELTA_TIME)
+        void update_active_chain(delta_t delta)
+        {
+            const int n = h.entry_path_compute(h.currentState, hierarchy::TOP_MOST_PARENT);
+            for (int i = 0; i < n; ++i)
+                stateTable[h.path[i]].update(ctx_ptr, delta);
+        }
+#else
         void update_active_chain()
         {
             const int n = h.entry_path_compute(h.currentState, hierarchy::TOP_MOST_PARENT);
             for (int i = 0; i < n; ++i)
                 stateTable[h.path[i]].update(ctx_ptr);
         }
+#endif
 
         void enter_path(int n)
         {
@@ -645,8 +685,14 @@ namespace hfsm
 
         template <typename T, typename = void>
         struct has_update : std::false_type {};
+#if defined(HFSM_USE_DELTA_TIME)
+        template <typename T>
+        struct has_update<T, std::void_t<decltype(T::on_update(std::declval<raw_ctx&>(), std::declval<delta_t>()))>>
+            : std::true_type {};
+#else
         template <typename T>
         struct has_update<T, std::void_t<decltype(T::on_update(std::declval<raw_ctx&>()))>> : std::true_type {};
+#endif
 
         template <typename T, typename = void>
         struct has_guard : std::false_type {};
@@ -695,8 +741,14 @@ namespace hfsm
 
         template <typename T, typename = void>
         struct has_update_loose : std::false_type {};
+#if defined(HFSM_USE_DELTA_TIME)
+        template <typename T>
+        struct has_update_loose<T, std::void_t<decltype(T::on_update(detail::any_arg{}, detail::any_arg{}))>>
+            : std::true_type {};
+#else
         template <typename T>
         struct has_update_loose<T, std::void_t<decltype(T::on_update(detail::any_arg{}))>> : std::true_type {};
+#endif
 
         template <typename T, typename = void>
         struct has_guard_loose : std::false_type {};
@@ -725,8 +777,13 @@ namespace hfsm
         template <typename T>
         static void call_exit(void* ctx_) { T::on_exit(*static_cast<raw_ctx*>(ctx_)); }
 
+#if defined(HFSM_USE_DELTA_TIME)
+        template <typename T>
+        static void call_update(void* ctx_, delta_t delta) { T::on_update(*static_cast<raw_ctx*>(ctx_), delta); }
+#else
         template <typename T>
         static void call_update(void* ctx_) { T::on_update(*static_cast<raw_ctx*>(ctx_)); }
+#endif
 
         template <typename T>
         static bool call_guard(void* ctx_) { return T::on_guard(*static_cast<raw_ctx*>(ctx_)); }
@@ -761,15 +818,22 @@ namespace hfsm
         }
 
         template <typename T>
-        static constexpr state_fn update_fn()
+        static constexpr update_fn_t update_fn()
         {
             if constexpr (has_update<T>::value) return &call_update<T>;
             else
             {
+#if defined(HFSM_USE_DELTA_TIME)
+                static_assert(!declares_update<T>,
+                    "T::on_update exists but doesn't match the required signature "
+                    "static void on_update(Context, delta_t) ");
+                return &noop_update;
+#else
                 static_assert(!declares_update<T>,
                     "T::on_update exists but doesn't match the required signature "
                     "static void on_update(Context) ");
                 return &noop_void;
+#endif
             }
         }
 
