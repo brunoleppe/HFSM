@@ -128,11 +128,11 @@ namespace hfsm
 
         bool valid_state(int s) const { return s >= 0 && s < static_cast<int>(parentTable.size()); }
 
-        hierarchy(span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
-                  span<int> path) :
-            parentTable(parentTable), initialStateTable(initialStateTable), historyTable(historyTable), path(path)
+        hierarchy(span<const int> parentTable_, span<const int> initialStateTable_, span<int> historyTable_,
+                  span<int> path_) :
+            parentTable(parentTable_), initialStateTable(initialStateTable_), historyTable(historyTable_), path(path_)
         {
-            for (int& entry : historyTable)
+            for (int& entry : historyTable_)
                 entry = INVALID;
         }
 
@@ -355,8 +355,8 @@ namespace hfsm
 
             constexpr base_auto_row() = default;
 
-            constexpr base_auto_row(int from, int to, transition_kind kind, int transitionIdx) :
-                from(from), to(to), kind(kind), transitionIdx(transitionIdx)
+            constexpr base_auto_row(int from_, int to_, transition_kind kind_, int transitionIdx_) :
+                from(from_), to(to_), kind(kind_), transitionIdx(transitionIdx_)
             {
             }
 
@@ -374,8 +374,8 @@ namespace hfsm
 
             constexpr base_row() : internal(0) {}
 
-            constexpr base_row(int from, int to, int eventId, bool internal, transition_kind kind, int transitionIdx) :
-                base_auto_row(from, to, kind, transitionIdx), eventId(eventId), internal(internal)
+            constexpr base_row(int from_, int to_, int eventId_, bool internal_, transition_kind kind_, int transitionIdx_) :
+                base_auto_row(from_, to_, kind_, transitionIdx_), eventId(eventId_), internal(internal_)
             {
             }
 
@@ -392,12 +392,12 @@ namespace hfsm
             }
         };
 
-        base_controller(span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
-                   span<int> path, span<const state_ops> stateTable, span<const base_row> transitionTable,
-                   span<const base_auto_row> autoTransitionTable, span<const transition_ops> transitionOpsTable) :
-            h(parentTable, initialStateTable, historyTable, path), stateTable(stateTable),
-            transitionTable(transitionTable), autoTransitionTable(autoTransitionTable),
-            transitionOpsTable(transitionOpsTable)
+        base_controller(span<const int> parentTable_, span<const int> initialStateTable_, span<int> historyTable_,
+                   span<int> path_, span<const state_ops> stateTable_, span<const base_row> transitionTable_,
+                   span<const base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
+            h(parentTable_, initialStateTable_, historyTable_, path_), stateTable(stateTable_),
+            transitionTable(transitionTable_), autoTransitionTable(autoTransitionTable_),
+            transitionOpsTable(transitionOpsTable_)
         {
         }
 
@@ -886,11 +886,11 @@ namespace hfsm
 
         bool on_event(EventType eventId) { return base_controller::on_event(static_cast<int>(eventId)); }
 
-        controller(Context ctx_, span<const int> parentTable, span<const int> initialStateTable, span<int> historyTable,
-                   span<int> path, span<const state_ops> stateTable, span<const base_row> transitionTable,
-                   span<const base_auto_row> autoTransitionTable, span<const transition_ops> transitionOpsTable) :
-            base_controller(parentTable, initialStateTable, historyTable, path, stateTable, transitionTable,
-                             autoTransitionTable, transitionOpsTable),
+        controller(Context ctx_, span<const int> parentTable_, span<const int> initialStateTable_, span<int> historyTable_,
+                   span<int> path_, span<const state_ops> stateTable_, span<const base_row> transitionTable_,
+                   span<const base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
+            base_controller(parentTable_, initialStateTable_, historyTable_, path_, stateTable_, transitionTable_,
+                             autoTransitionTable_, transitionOpsTable_),
             ctx(ctx_)
         {
             // ctx member is now initialized; safe to take its stable address.
@@ -1408,8 +1408,8 @@ namespace hfsm
             std::array<int, StateTable::Size> historyTable{make_history_table()};
 
         public:
-            explicit Tcontroller(Context_ ctx) :
-                controller<Context_, EventType>(ctx, parentTable, initialStateTable, historyTable, path,
+            explicit Tcontroller(Context_ ctx_) :
+                controller<Context_, EventType>(ctx_, parentTable, initialStateTable, historyTable, path,
                                                stateOpsStorage::value, eventRows, autoRows,
                                                transitionOpsStorage::value)
             {

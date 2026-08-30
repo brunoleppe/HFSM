@@ -300,8 +300,8 @@ namespace hfsm::log
         int path[StateTable::Depth]{};
         std::array<int, StateTable::Size> historyTable{make_history_table()};
 
-        explicit Controller(Context ctx) :
-            Base(ctx, parentTable, initialStateTable, historyTable, path, stateOpsStorage::value, eventRows,
+        explicit Controller(Context ctx_) :
+            Base(ctx_, parentTable, initialStateTable, historyTable, path, stateOpsStorage::value, eventRows,
                  autoRows, transitionOpsStorage::value)
         {
         }
