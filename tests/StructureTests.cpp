@@ -9,48 +9,58 @@
 // ============================================================
 
 struct Ctx {};
-using ctrl     = hfsm::controller<Ctx>;
-using row      = hfsm::base_controller::base_row;
-using auto_row = hfsm::base_controller::base_auto_row;
+using ctrl       = hfsm::controller<Ctx>;
+using row        = hfsm::base_controller::base_row;
+using auto_row   = hfsm::base_controller::base_auto_row;
+using entry      = hfsm::csr::entry<row>;
+using auto_entry = hfsm::csr::entry<auto_row>;
 
 constexpr int kNoop = 0;
 
 // --- no_duplicate_triggers ---
 
-static_assert(hfsm::structure::detail::no_duplicate_triggers(std::array<row, 0>{}));
+static_assert(hfsm::structure::detail::no_duplicate_triggers(
+    hfsm::csr::build<2>(std::array<entry, 0>{})));
 
-static_assert(hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 1, kNoop),
-    row::make_normal(0, 1, 2, kNoop), // same from, different eventId
-}));
+static_assert(hfsm::structure::detail::no_duplicate_triggers(
+    hfsm::csr::build<2>(std::array{
+        entry{0, row::make_normal(1, 1, kNoop)},
+        entry{0, row::make_normal(1, 2, kNoop)}, // same from, different eventId
+    })));
 
-static_assert(!hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 1, kNoop),
-    row::make_normal(0, 2, 1, kNoop), // same from + eventId, different to
-}));
+static_assert(!hfsm::structure::detail::no_duplicate_triggers(
+    hfsm::csr::build<3>(std::array{
+        entry{0, row::make_normal(1, 1, kNoop)},
+        entry{0, row::make_normal(2, 1, kNoop)}, // same from + eventId, different to
+    })));
 
-static_assert(!hfsm::structure::detail::no_duplicate_triggers(std::array{
-    row::make_normal(0, 1, 5, kNoop),
-    row::make_normal(1, 2, 7, kNoop),
-    row::make_normal(0, 2, 5, kNoop), // duplicates row[0]
-}));
+static_assert(!hfsm::structure::detail::no_duplicate_triggers(
+    hfsm::csr::build<3>(std::array{
+        entry{0, row::make_normal(1, 5, kNoop)},
+        entry{1, row::make_normal(2, 7, kNoop)},
+        entry{0, row::make_normal(2, 5, kNoop)}, // duplicates row[0]
+    })));
 
 // --- no_auto_self_loops ---
 
-static_assert(hfsm::structure::detail::no_auto_self_loops(std::array<auto_row, 0>{}));
+static_assert(hfsm::structure::detail::no_auto_self_loops(
+    hfsm::csr::build<2>(std::array<auto_entry, 0>{})));
 
-static_assert(hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 1, kNoop),
-}));
+static_assert(hfsm::structure::detail::no_auto_self_loops(
+    hfsm::csr::build<2>(std::array{
+        auto_entry{0, auto_row::make(1, kNoop)},
+    })));
 
-static_assert(!hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 0, kNoop), // from == to
-}));
+static_assert(!hfsm::structure::detail::no_auto_self_loops(
+    hfsm::csr::build<2>(std::array{
+        auto_entry{0, auto_row::make(0, kNoop)}, // from == to
+    })));
 
-static_assert(!hfsm::structure::detail::no_auto_self_loops(std::array{
-    auto_row::make(0, 1, kNoop),
-    auto_row::make(2, 2, kNoop), // self-loop anywhere in the table is caught
-}));
+static_assert(!hfsm::structure::detail::no_auto_self_loops(
+    hfsm::csr::build<3>(std::array{
+        auto_entry{0, auto_row::make(1, kNoop)},
+        auto_entry{2, auto_row::make(2, kNoop)}, // self-loop anywhere in the table is caught
+    })));
 
 // ============================================================
 // Integration: validate<FSM>() on well-formed machines.

@@ -281,8 +281,8 @@ namespace hfsm::log
 
         static constexpr auto parentTable = StateTable::parentTable();
         static constexpr auto initialStateTable = StateTable::initialStateTable();
-        static constexpr auto eventRows = TransitionTable::template event_rows<Tags>();
-        static constexpr auto autoRows = TransitionTable::template auto_rows<Tags>();
+        static constexpr auto eventRows = TransitionTable::template event_rows<StateTable>();
+        static constexpr auto autoRows = TransitionTable::template auto_rows<StateTable>();
 
         using stateOpsStorage = detail::logged_state_ops_storage<raw_ctx, Base, StateTable>;
         using transitionOpsStorage = detail::logged_transition_ops_storage<raw_ctx, Base, TransitionTable>;
@@ -301,8 +301,8 @@ namespace hfsm::log
         std::array<int, StateTable::Size> historyTable{make_history_table()};
 
         explicit Controller(Context ctx_) :
-            Base(ctx_, parentTable, initialStateTable, historyTable, path, stateOpsStorage::value, eventRows,
-                 autoRows, transitionOpsStorage::value)
+            Base(ctx_, parentTable, initialStateTable, historyTable, path, stateOpsStorage::value,
+                 eventRows.make_view(), autoRows.make_view(), transitionOpsStorage::value)
         {
         }
 

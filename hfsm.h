@@ -46,6 +46,8 @@
 #include <span>
 #endif
 
+#include "csr.h"
+
 // HFSM_USE_DELTA_TIME: opt-in to a delta-time parameter on update()/on_update().
 // HFSM_DELTA_TIME_PRECISION: the delta_t type when HFSM_USE_DELTA_TIME is set (default double);
 // define it to `float` before including this header if that's what your engine hands you.
@@ -348,22 +350,21 @@ namespace hfsm
 
         struct base_auto_row
         {
-            int from = 0;
             int to = 0;
             transition_kind kind = transition_kind::normal;
             int transitionIdx = 0;
 
             constexpr base_auto_row() = default;
 
-            constexpr base_auto_row(int from_, int to_, transition_kind kind_, int transitionIdx_) :
-                from(from_), to(to_), kind(kind_), transitionIdx(transitionIdx_)
+            constexpr base_auto_row(int to_, transition_kind kind_, int transitionIdx_) :
+                to(to_), kind(kind_), transitionIdx(transitionIdx_)
             {
             }
 
-            static constexpr base_auto_row make(int from, int to, int transitionIdx,
+            static constexpr base_auto_row make(int to, int transitionIdx,
                                                  transition_kind kind = transition_kind::normal)
             {
-                return base_auto_row(from, to, kind, transitionIdx);
+                return base_auto_row(to, kind, transitionIdx);
             }
         };
 
@@ -374,27 +375,27 @@ namespace hfsm
 
             constexpr base_row() : internal(0) {}
 
-            constexpr base_row(int from_, int to_, int eventId_, bool internal_, transition_kind kind_, int transitionIdx_) :
-                base_auto_row(from_, to_, kind_, transitionIdx_), eventId(eventId_), internal(internal_)
+            constexpr base_row(int to_, int eventId_, bool internal_, transition_kind kind_, int transitionIdx_) :
+                base_auto_row(to_, kind_, transitionIdx_), eventId(eventId_), internal(internal_)
             {
             }
 
-            static constexpr base_row make_normal(int from, int to, int eventId, int transitionIdx,
+            static constexpr base_row make_normal(int to, int eventId, int transitionIdx,
                                                    transition_kind kind = transition_kind::normal)
             {
-                return base_row(from, to, eventId, false, kind, transitionIdx);
+                return base_row(to, eventId, false, kind, transitionIdx);
             }
 
-            static constexpr base_row make_internal(int from, int eventId, int transitionIdx,
+            static constexpr base_row make_internal(int eventId, int transitionIdx,
                                                      transition_kind kind = transition_kind::normal)
             {
-                return base_row(from, from, eventId, true, kind, transitionIdx);
+                return base_row(hierarchy::INVALID, eventId, true, kind, transitionIdx);
             }
         };
 
         base_controller(span<const int> parentTable_, span<const int> initialStateTable_, span<int> historyTable_,
-                   span<int> path_, span<const state_ops> stateTable_, span<const base_row> transitionTable_,
-                   span<const base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
+                   span<int> path_, span<const state_ops> stateTable_, csr::view<base_row> transitionTable_,
+                   csr::view<base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
             h(parentTable_, initialStateTable_, historyTable_, path_), stateTable(stateTable_),
             transitionTable(transitionTable_), autoTransitionTable(autoTransitionTable_),
             transitionOpsTable(transitionOpsTable_)
@@ -572,10 +573,8 @@ namespace hfsm
                 while (s != hierarchy::TOP_MOST_PARENT)
                 {
                     bool found = false;
-                    for (const base_auto_row& r : autoTransitionTable)
+                    for (const base_auto_row& r : autoTransitionTable.slice(s))
                     {
-                        if (r.from != s)
-                            continue;
                         if (!transitionOpsTable[r.transitionIdx].guard(ctx_ptr))
                             continue;
                         fire(r);
@@ -595,9 +594,9 @@ namespace hfsm
             int s = h.currentState;
             while (s != hierarchy::TOP_MOST_PARENT)
             {
-                for (const base_row& r : transitionTable)
+                for (const base_row& r : transitionTable.slice(s))
                 {
-                    if (r.from != s || r.eventId != eventId)
+                    if (r.eventId != eventId)
                         continue;
                     if (!transitionOpsTable[r.transitionIdx].guard(ctx_ptr))
                         continue;
@@ -627,8 +626,8 @@ namespace hfsm
         hierarchy h;
 
         const span<const state_ops> stateTable;
-        const span<const base_row> transitionTable;
-        const span<const base_auto_row> autoTransitionTable;
+        const csr::view<base_row> transitionTable;
+        const csr::view<base_auto_row> autoTransitionTable;
         const span<const transition_ops> transitionOpsTable;
 
         int pendingEvent{};
@@ -887,8 +886,8 @@ namespace hfsm
         bool on_event(EventType eventId) { return base_controller::on_event(static_cast<int>(eventId)); }
 
         controller(Context ctx_, span<const int> parentTable_, span<const int> initialStateTable_, span<int> historyTable_,
-                   span<int> path_, span<const state_ops> stateTable_, span<const base_row> transitionTable_,
-                   span<const base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
+                   span<int> path_, span<const state_ops> stateTable_, csr::view<base_row> transitionTable_,
+                   csr::view<base_auto_row> autoTransitionTable_, span<const transition_ops> transitionOpsTable_) :
             base_controller(parentTable_, initialStateTable_, historyTable_, path_, stateTable_, transitionTable_,
                              autoTransitionTable_, transitionOpsTable_),
             ctx(ctx_)
@@ -1219,53 +1218,39 @@ namespace hfsm
     template <typename Context_, typename EventType = int>
     struct Machine
     {
+        template<typename From, typename To, EventType EventId, typename TransitionType, transition_kind Kind, bool Internal, bool Automatic, bool HasEvent>
+        struct BaseTransition
+        {
+            struct Meta
+            {
+                using FromState = From;
+                using ToState = To;
+                using transition_type = TransitionType;
+                static constexpr transition_kind kind = Kind;
+                static constexpr EventType eventId = EventId;
+                static constexpr bool internal = Internal;
+                static constexpr bool automatic = Automatic;
+                static constexpr bool has_event = HasEvent;
+            };
+        };
 
         template <typename From, typename To, EventType EventId, typename TransitionType,
                   transition_kind Kind = transition_kind::normal>
-        struct Transition
+        struct Transition : BaseTransition<From, To, EventId, TransitionType, Kind, false, false, true>
         {
-            struct Meta
-            {
-                using FromState = From;
-                using ToState = To;
-                using transition_type = TransitionType;
-                static constexpr transition_kind kind = Kind;
-                static constexpr EventType eventId = EventId;
-                static constexpr bool internal = false;
-                static constexpr bool automatic = false;
-                static constexpr bool has_event = true;
-            };
+
         };
 
         template <typename From, EventType EventId, typename TransitionType>
-        struct InternalTransition
+        struct InternalTransition : BaseTransition<From, From, EventId, TransitionType, transition_kind::normal, true, false, true>
         {
-            struct Meta
-            {
-                using FromState = From;
-                using ToState = From;
-                using transition_type = TransitionType;
-                static constexpr transition_kind kind = transition_kind::normal;
-                static constexpr EventType eventId = EventId;
-                static constexpr bool internal = true;
-                static constexpr bool automatic = false;
-                static constexpr bool has_event = true;
-            };
+
         };
 
         template <typename From, typename To, typename TransitionType, transition_kind Kind = transition_kind::normal>
-        struct AutomaticTransition
+        struct AutomaticTransition : BaseTransition<From, To, EventType{}, TransitionType, Kind, false, true, false>
         {
-            struct Meta
-            {
-                using FromState = From;
-                using ToState = To;
-                using transition_type = TransitionType;
-                static constexpr transition_kind kind = Kind;
-                static constexpr bool internal = false;
-                static constexpr bool automatic = true;
-                static constexpr bool has_event = false;
-            };
+
         };
 
         template <typename... States>
@@ -1325,63 +1310,79 @@ namespace hfsm
             }
 
         public:
-            template <typename Tags>
-            static constexpr std::array<base_controller::base_row, EventCount> event_rows()
+            template <typename StateTable>
+            static constexpr csr::table<base_controller::base_row, static_cast<std::size_t>(StateTable::Size), EventCount>
+            event_rows()
             {
-                std::array<base_controller::base_row, EventCount> result{};
-                std::size_t idx = 0;
-                auto fill = [&](auto entry)
+                std::array<csr::entry<base_controller::base_row>, EventCount> raw{};
+                if constexpr (EventCount > 0)
                 {
-                    using E = decltype(entry);
-                    if constexpr (!is_auto<E>::value)
-                        result[idx++] = make_row<Tags>(entry);
-                };
-                (fill(Entries{}), ...);
-                return result;
+                    using Tags = typename StateTable::Tags;
+                    std::size_t idx = 0;
+                    auto fill = [&](auto entry)
+                    {
+                        using E = decltype(entry);
+                        if constexpr (!is_auto<E>::value)
+                            raw[idx++] = make_row<Tags>(entry);
+                    };
+                    (fill(Entries{}), ...);
+                }
+                return csr::build<static_cast<std::size_t>(StateTable::Size)>(raw);
             }
 
-            template <typename Tags>
-            static constexpr std::array<base_controller::base_auto_row, AutoCount> auto_rows()
+            template <typename StateTable>
+            static constexpr csr::table<base_controller::base_auto_row, static_cast<std::size_t>(StateTable::Size),
+                                        AutoCount>
+            auto_rows()
             {
-                std::array<base_controller::base_auto_row, AutoCount> result{};
-                std::size_t idx = 0;
-                auto fill = [&](auto entry)
+                std::array<csr::entry<base_controller::base_auto_row>, AutoCount> raw{};
+                if constexpr (AutoCount > 0)
                 {
-                    using E = decltype(entry);
-                    if constexpr (is_auto<E>::value)
-                        result[idx++] = make_auto_row<Tags>(entry);
-                };
-                (fill(Entries{}), ...);
-                return result;
+                    using Tags = typename StateTable::Tags;
+                    std::size_t idx = 0;
+                    auto fill = [&](auto entry)
+                    {
+                        using E = decltype(entry);
+                        if constexpr (is_auto<E>::value)
+                            raw[idx++] = make_auto_row<Tags>(entry);
+                    };
+                    (fill(Entries{}), ...);
+                }
+                return csr::build<static_cast<std::size_t>(StateTable::Size)>(raw);
             }
 
         private:
             template <typename Tags, typename From, typename To, EventType EventId, typename TransitionType,
                       transition_kind Kind>
-            static constexpr base_controller::base_row make_row(Transition<From, To, EventId, TransitionType, Kind>)
+            static constexpr csr::entry<base_controller::base_row>
+            make_row(Transition<From, To, EventId, TransitionType, Kind>)
             {
-                return base_controller::base_row::make_normal(
-                    utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>,
-                    static_cast<int>(EventId), utils::resolve_index_v<TransitionType, TransitionTypes>, Kind);
+                return {utils::resolve_index_v<From, Tags>,
+                        base_controller::base_row::make_normal(utils::resolve_index_v<To, Tags>,
+                                                               static_cast<int>(EventId),
+                                                               utils::resolve_index_v<TransitionType, TransitionTypes>,
+                                                               Kind)};
             }
 
             template <typename Tags, typename From, EventType EventId, typename TransitionType>
-            static constexpr base_controller::base_row make_row(InternalTransition<From, EventId, TransitionType>)
+            static constexpr csr::entry<base_controller::base_row>
+            make_row(InternalTransition<From, EventId, TransitionType>)
             {
-                return base_controller::base_row::make_internal(
-                    utils::resolve_index_v<From, Tags>, static_cast<int>(EventId),
-                    utils::resolve_index_v<TransitionType, TransitionTypes>);
+                return {utils::resolve_index_v<From, Tags>,
+                        base_controller::base_row::make_internal(
+                            static_cast<int>(EventId), utils::resolve_index_v<TransitionType, TransitionTypes>)};
             }
 
             template <typename Tags, typename From, typename To, typename TransitionType, transition_kind Kind>
-            static constexpr base_controller::base_auto_row
+            static constexpr csr::entry<base_controller::base_auto_row>
             make_auto_row(AutomaticTransition<From, To, TransitionType, Kind>)
             {
                 static_assert(!std::is_same_v<From, To>,
                               "AutomaticTransition<From, To, ...>: From == To is an infinite loop");
-                return base_controller::base_auto_row::make(
-                    utils::resolve_index_v<From, Tags>, utils::resolve_index_v<To, Tags>,
-                    utils::resolve_index_v<TransitionType, TransitionTypes>, Kind);
+                return {utils::resolve_index_v<From, Tags>,
+                        base_controller::base_auto_row::make(utils::resolve_index_v<To, Tags>,
+                                                             utils::resolve_index_v<TransitionType, TransitionTypes>,
+                                                             Kind)};
             }
         };
 
@@ -1392,8 +1393,8 @@ namespace hfsm
             static constexpr auto parentTable = StateTable::parentTable();
             static constexpr auto initialStateTable = StateTable::initialStateTable();
             using stateOpsStorage = detail::state_ops_storage<StateTable>;
-            static constexpr auto eventRows = TransitionTable::template event_rows<typename StateTable::Tags>();
-            static constexpr auto autoRows = TransitionTable::template auto_rows<typename StateTable::Tags>();
+            static constexpr auto eventRows = TransitionTable::template event_rows<StateTable>();
+            static constexpr auto autoRows = TransitionTable::template auto_rows<StateTable>();
             using transitionOpsStorage = detail::transition_ops_storage<TransitionTable>;
 
             static constexpr auto make_history_table() noexcept
@@ -1410,7 +1411,7 @@ namespace hfsm
         public:
             explicit Tcontroller(Context_ ctx_) :
                 controller<Context_, EventType>(ctx_, parentTable, initialStateTable, historyTable, path,
-                                               stateOpsStorage::value, eventRows, autoRows,
+                                               stateOpsStorage::value, eventRows.make_view(), autoRows.make_view(),
                                                transitionOpsStorage::value)
             {
             }

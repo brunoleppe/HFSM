@@ -4,7 +4,7 @@ Header-only, no-allocation, tick-based HFSM for C++17/20. Designed as a foundati
 embedded control systems where allocation is prohibited, exceptions are off, and execution
 order must be deterministic per clock tick.
 
-**C++17+** &nbsp;|&nbsp; **Single header** &nbsp;|&nbsp; **MIT**
+**C++17+** &nbsp;|&nbsp; **Header-only** &nbsp;|&nbsp; **MIT**
 
 ---
 
@@ -12,8 +12,11 @@ order must be deterministic per clock tick.
 
 - **Hierarchical**: states nest inside composite states; events bubble up the parent chain, and
   `on_update` ticks down it — every active state runs, outermost-in.
-- **Header-only**: include hfsm.h in your project, no external dependencies needed.
+- **Header-only**: include `hfsm.h` (with `csr.h` alongside it) in your project, no external dependencies needed.
 - **No heap, no exceptions**: all tables are `constexpr`; storage lives in the machine object.
+- **CSR-indexed dispatch**: event and automatic transition tables are packed at compile time into
+  per-state Compressed Sparse Row (CSR) slices (`csr.h`), so dispatch only inspects each active
+  state's own outgoing transitions instead of scanning the full table.
 - **Tick-based**: update() drives execution — each call runs auto-transitions, then on_update, then the queued event, in that order. Dispatch never re-enters the engine.
 - **Context by reference**: every callback receives `Context&`. States and transitions hold
   no data of their own — they are duck-typed tags with `static` callbacks, never instantiated.
@@ -549,7 +552,7 @@ This has three consequences the previous virtual-based design did not:
 - **One indirection per call.** A single function-pointer call replaces the two-load virtual
   dispatch — and there is nothing to instantiate, so states/transitions cost zero bytes of storage.
 
-### `constexpr` tables
+### `constexpr` tables and CSR indexing
 
 `parentTable`, `initialStateTable`, `stateOpsTable`, `transitionOpsTable`, `eventRows`, and
 `autoRows` are all resolved at compile time. `parentTable`, `initialStateTable`, `eventRows`, and
@@ -560,6 +563,19 @@ controller's constructor — rather than when `Tcontroller` is completed, which 
 live inside the class that declares its states. Everything is evaluated at compile time; the generated machine object carries only mutable runtime state (current state,
 history table, pending event). A `static_assert` fires if a state tag appears twice, a referenced
 tag isn't in the tree, or the number of states overflows `int`.
+
+Both `eventRows` and `autoRows` are stored in **Compressed Sparse Row (CSR)** format (`csr.h`),
+packed at compile time via a stable `O(States + Transitions)` counting sort (`hfsm::csr::build`):
+
+- Each state `s` owns a contiguous slice `[offsets[s], offsets[s + 1])` inside `rows`, preserving
+  declaration order within each state so guarded priority chains keep their exact priority.
+- Because the source state is encoded in `offsets`, stored `base_row` and `base_auto_row` entries
+  do not carry a `from` field at runtime.
+- `dispatch_event()` and `process_automatic()` iterate only over `transitionTable.slice(s)` and
+  `autoTransitionTable.slice(s)` along the active ancestor chain — states with zero outgoing
+  transitions are skipped in `O(1)`.
+- `base_controller` holds size-erased `hfsm::csr::view` handles (just pointers and bucket count),
+  keeping the dispatch engine non-templated with zero template bloat.
 
 ### No RTTI, no virtuals
 
@@ -621,6 +637,7 @@ no C++17 equivalent.
 | `hfsm::log::Controller<Context, EventType, States, Transitions>` | Drop-in `Tcontroller` that logs every enter/exit/update/guard/action to a Context-carried sink (`tools/hfsm_logger.h`) |
 | `hfsm::log::sink_access<Ctx>` | Customization point for locating the sink; defaults to `ctx.logger` (`tools/hfsm_logger.h`) |
 | `hfsm::log::EmptyLogger` | No-op sink with empty `on_*` methods (`tools/hfsm_logger.h`) |
+| `hfsm::csr::build` / `table` / `view` | Standalone compile-time CSR packer and size-erased runtime view (`csr.h`) |
 
 ---
 

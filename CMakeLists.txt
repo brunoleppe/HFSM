@@ -4,7 +4,8 @@ project(HFSM)
 # Header-only library target — consumers get the include path automatically
 add_library(hfsm INTERFACE
         third_party/magic_enum/magic_enum.hpp
-        third_party/nameof/nameof.hpp)
+        third_party/nameof/nameof.hpp
+        csr.h)
 target_include_directories(hfsm INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Off by default when embedded via add_subdirectory/FetchContent,

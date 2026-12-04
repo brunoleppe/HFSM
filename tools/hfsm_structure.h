@@ -36,22 +36,30 @@ namespace hfsm
     namespace structure {
 
         namespace detail {
-            template <typename RowArray>
-            constexpr bool no_duplicate_triggers(const RowArray& rows) noexcept
+            template <typename CsrTable>
+            constexpr bool no_duplicate_triggers(const CsrTable& table) noexcept
             {
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                    for (std::size_t j = i + 1; j < rows.size(); ++j)
-                        if (rows[i].from == rows[j].from && rows[i].eventId == rows[j].eventId)
-                            return false;
+                for (std::size_t s = 0; s < table.bucket_count(); ++s)
+                {
+                    const auto rows = table.slice(static_cast<int>(s));
+                    for (std::size_t i = 0; i < rows.size(); ++i)
+                        for (std::size_t j = i + 1; j < rows.size(); ++j)
+                            if (rows[i].eventId == rows[j].eventId)
+                                return false;
+                }
                 return true;
             }
 
-            template <typename RowArray>
-            constexpr bool no_auto_self_loops(const RowArray& rows) noexcept
+            template <typename CsrTable>
+            constexpr bool no_auto_self_loops(const CsrTable& table) noexcept
             {
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                    if (rows[i].from == rows[i].to)
-                        return false;
+                for (std::size_t s = 0; s < table.bucket_count(); ++s)
+                {
+                    const auto rows = table.slice(static_cast<int>(s));
+                    for (std::size_t i = 0; i < rows.size(); ++i)
+                        if (rows[i].to == static_cast<int>(s))
+                            return false;
+                }
                 return true;
             }
 
